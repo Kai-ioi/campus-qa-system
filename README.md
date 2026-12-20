@@ -2,6 +2,10 @@
 
 宁波大学软件工程课程项目。第二阶段框架基线 **v0.1.0**。本机演示服务仅监听 127.0.0.1，不要转发到公网或输入个人敏感数据。
 
+## 小组开发入口
+
+从 **develop** 拉取工程。先看[四个模块的任务表](docs/stage3/任务表.md)和[首次运行、分支与 PR 操作](CONTRIBUTING.md)。[查看当前 Issues](https://github.com/Kai-ioi/campus-qa-system/issues)。
+
 ## 体验系统
 
 使用演示压缩包时，先完整解压，安装 Java 21。Windows 双击 start-demo.cmd，其他环境在解压目录执行 `java -jar campus-qa-0.1.0.jar`。看到 Started CampusApplication 后打开 <http://127.0.0.1:8080/>。保持终端运行，Ctrl+C 停止。若端口冲突，可在 PowerShell 设置 `$env:PORT='8090'` 再启动，对应访问 8090。
