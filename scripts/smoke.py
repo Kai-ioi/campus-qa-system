@@ -1,0 +1,118 @@
+"""Loopback acceptance check for the packaged demo. Uses an isolated H2 database."""
+from pathlib import Path
+import json, os, re, socket, subprocess, sys, time, uuid, tempfile, urllib.request, urllib.error
+from contextlib import contextmanager
+
+http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def check(ok, label):
+    if not ok:
+        raise RuntimeError(label)
+    print('PASS',label,flush=True)
+
+@contextmanager
+def serve(jar, cwd, log):
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0))
+        port=s.getsockname()[1]
+    base='http://127.0.0.1:'+str(port)
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(('SPRING_','DB_','JWT_','DEMO_','SERVER_'))}
+    env['PORT']=str(port)
+    with open(log,'wb') as out:
+        proc=subprocess.Popen(['java','-jar',str(jar.resolve()),'--server.address=127.0.0.1'],
+            cwd=cwd,env=env,stdout=out,stderr=subprocess.STDOUT)
+        try:
+            for _ in range(140):
+                if proc.poll() is not None: raise RuntimeError('Startup failed: '+str(log))
+                try:
+                    with http.open(base+'/api/v1/health',timeout=2) as resp:
+                        if json.load(resp)['status']=='UP':break
+                except OSError:pass
+                time.sleep(.5)
+            else:raise RuntimeError('Timeout: '+str(log))
+            yield base
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(12)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+def verify(base,restart):
+    def api(path,token='',data=None,status=200,method=None,raw=False):
+        headers={'Content-Type':'application/json','X-Request-Id':uuid.uuid4().hex}
+        if token:headers['Authorization']='Bearer '+token
+        q=urllib.request.Request(base+('/api/v1/'+path if not path.startswith('/') else path),
+            data=None if data is None else json.dumps(data).encode(),headers=headers,method=method)
+        try:res=http.open(q,timeout=10)
+        except urllib.error.HTTPError as e:res=e
+        with res:
+            body=res.read()
+            if status!=res.status:raise RuntimeError(f'{path}: expected {status}, got {res.status}')
+        if raw:return body
+        if body and status<400:return json.loads(body)
+    def login(n):return api('auth/login',data={'username':n,'password':'CampusDemo26!'})['accessToken']
+    if restart:
+        info=api('system/status',login('admin01'))
+        check(info['users']==7 and info['events']>7 and info['grants']==6,'H2 restart, accounts and audit')
+        check(not api('questions/demo',login('student01')),'volatile demo state reset')
+        return
+    index=api('/',raw=True).decode()
+    assets=re.findall(r'["\'](/assets/[^"\']+)["\']',index)
+    check(any(x.endswith('.js') for x in assets) and any(x.endswith('.css') for x in assets) and
+          all(api(a,raw=True) for a in assets),'static JS and CSS')
+    api('auth/me',status=401)
+    api('auth/login',data={'username':'student01','password':'wrong'},status=401)
+    names=['student01','student02','student03','academic01','library01','coordinator01','admin01']
+    tokens=list(map(login,names))
+    check([api('auth/me',t)['username'] for t in tokens]==names,'credentials and all seven identities')
+    a,b,_,dep,lib,coord,admin=tokens
+    api('documents',a,status=403)
+    api('documents',admin,status=403)
+    api('feedback/work',coord,status=403)
+    check({d['code'] for d in api('documents',dep)}=={'DOC-13','DOC-02'} and
+          [d['code'] for d in api('documents',lib)]==['DOC-03'],'role and department boundaries')
+    ask='questions/demo'
+    q=api(ask,a,{'text':'什么时候放寒假？'})
+    follow={'text':'2026—2027 学年','parentId':q['id'],'sessionId':q['sessionId']}
+    api(ask,b,follow,404)
+    ans=api(ask,a,follow)
+    check(q['kind']=='CLARIFY' and ans['code']=='DOC-13' and '1 月 18 日' in ans['message']
+          and ans['sessionId']==q['sessionId'],'calendar clarification and owner isolation')
+    check(all(api('evidence/'+code,a,raw=True).startswith(b'\xff\xd8') for code in ['DOC-12','DOC-13']),'two JPEG attachments')
+    check(api(ask,b,{'text':'主校区南门在哪里'})['code']=='DOC-12','campus map citation')
+    draft={'action':'draft','note':'课程演示修订','version':1}
+    endpoint='documents/DOC-13/demo'
+    api(endpoint,lib,draft,403)
+    api(endpoint,dep,draft)
+    api(endpoint,dep,dict(draft,action='fail'),409)
+    def doc():return next(x for x in api('documents',dep) if x['code']=='DOC-13')
+    check(doc()['draft']==draft['note'] and doc()['version']==1,'failed publication preserves draft')
+    api(endpoint,dep,dict(draft,action='publish'))
+    check(doc()['version']==2 and api(ask,a)[-1]['version']==1,'old answer keeps original version')
+    def submit(t):return api('feedback',a,{'answerId':t['id'],'type':'没解决问题'})
+    ft=submit(ans)
+    check(ft['status']=='待处理' and api('feedback/work',dep)[0]['id']==ft['id'] and
+          not api('feedback/work',lib),'automatic assignment')
+    ft2=submit(api(ask,a,{'text':'借阅期限'}))
+    check(ft2['status']=='待分派' and api('feedback/unassigned',coord)[0]['id']==ft2['id'],'assignment queue')
+    ref='feedback/'+ft2['id']
+    api(ref+'/assign',coord,{'value':'2'})
+    api(ref+'/start',dep,{'value':''},403)
+    api(ref+'/start',lib,{'value':''})
+    api(ref+'/resolve',lib,{'value':'暂无法核实'})
+    api(ref+'/resolve',lib,{'value':'重复处理'},409)
+    check(api('feedback/mine',a)[-1]['status']=='已处理' and not api('feedback/mine',b),'manual assignment, resolution and replay protection')
+    uri=ask+'/'+q['sessionId']
+    api(uri,b,status=404,method='DELETE')
+    api(uri,a,method='DELETE')
+    check(not api('feedback/work',dep) and len(api('feedback/mine',a))==1 and doc()['version']==2,
+          'deletion hides linked feedback, independent revision retained')
+
+if __name__=='__main__':
+    jar=Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix='smoke-',dir=Path.cwd()) as folder:
+        for i in range(2):
+            with serve(jar,folder,Path.cwd()/f'start-{i+1}.log') as url:
+                verify(url,i==1)

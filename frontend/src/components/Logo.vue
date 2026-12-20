@@ -1,0 +1,1 @@
+<template><div class="logo"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#7de3c9"/><path d="M7 11Q12 9 18 13Q24 9 29 11V24Q23 22 18 26Q12 22 7 24ZM18 13V26" stroke="#123f49" stroke-width="2" fill="none"/></svg>校园事务问答</div></template>
