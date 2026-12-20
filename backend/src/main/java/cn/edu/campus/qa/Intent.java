@@ -11,7 +11,7 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
     private static final Pattern COLLEGE = Pattern.compile("([\\p{IsHan}]{1,12}学院)");
     private static final Pattern LEVEL = Pattern.compile("本科|硕士|博士");
     private static final Set<String> CALENDAR = Set.of("winter","classes","arrival","holiday","calendar");
-    private static final Set<String> MAP = Set.of("gate","building","outside","location");
+
 
     static Intent parse(String raw, Intent previous) {
         String s=Normalizer.normalize(raw,Normalizer.Form.NFKC).replaceAll("[\\s\\p{Z}]+","");
@@ -32,15 +32,18 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
         while(level.find())fields.put("level",level.group());
         if(s.contains("新生"))fields.put("stage","新生");
         else if(s.matches(".*(老生|在学|在读).*"))fields.put("stage","在学");
+        if(s.contains("北区")&&s.contains("东区"))return new Intent("building",Map.of(),false);
         if(s.contains("北区"))fields.put("zone","北区");
         if(s.contains("东区"))fields.put("zone","东区");
         var college=COLLEGE.matcher(s);
         if(s.contains("人文与传媒学院"))fields.put("college","人文与传媒学院");
         else if(college.find())fields.put("college",college.group(1));
         if(s.contains("国奖")||s.contains("国家奖学金"))fields.put("award","国家奖学金");
+        if(s.contains("研究生")&&!fields.containsKey("level"))fields.put("group","研究生");
         if(s.contains("截止"))fields.put("detail","截止日期");
         boolean follow=topic.isEmpty() && previous!=null;
         if(follow){
+            if(previous.topic.isEmpty())return new Intent("",Map.of(),false);
             if(fields.isEmpty()&&!s.matches(".*(开始|结束|最后一天|几号|哪天).*"))
                 return new Intent(previous.topic,previous.slots,true);
             topic=previous.topic;
@@ -51,7 +54,10 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
             if(fields.containsKey("year")||fields.containsKey("academicYear")){
                 old.remove("year"); old.remove("academicYear");
             }
-            if(fields.containsKey("level")&&!fields.get("level").equals(old.get("level")))old.remove("college");
+            if(fields.containsKey("level")){
+                if(!fields.get("level").equals(old.get("level")))old.remove("college");
+                old.remove("group");
+            }
             if(!follow && !fields.containsKey("award")){old.remove("award");old.remove("detail");}
             old.putAll(fields);fields=old;
         }
@@ -59,18 +65,18 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
     }
 
     private static String detect(String s){
-        if(s.matches(".*(成绩|审批|进度|办理到|馆藏|可借吗|能借吗|有库存|在架|还有书).*"))return "live";
+        if(s.matches(".*(成绩|审批|进度|办理到|馆藏|现在.*借|可借吗|能借吗|有没有这本|馆里有|有库存|在架|还有书).*"))return "live";
         if(s.contains("学生证"))return "card";
         if(s.matches(".*(续借|借阅|借多久|借几天|借多长|借书|能借).*"))return "loan";
         if(s.matches(".*(奖学金|奖助|国奖|助学金).*"))return "award";
         if(s.contains("开课计划"))return "plan";
         if(s.contains("注册"))return "registration";
         if(s.matches(".*(电话|联系方式|联系号码).*"))return "phone";
-        if(s.matches(".*(梅山|甬江|慈溪|其他校区|外校区).*"))return "outside";
+        if(s.matches(".*(梅山|甬江|慈溪|其他校区|外校区|杭州湾|前洋|植物园校区).*"))return "outside";
         if(s.matches(".*南大?门.*"))return "gate";
         if(s.matches(".*(?<!\\d)[1一]号(教学)?楼.*"))return "building";
-        if(s.matches(".*(地图|在哪|位置|怎么走).*")&&!s.contains("图书馆"))return "location";
-        if(s.contains("图书馆"))return "library";
+        if(s.matches(".*(地图|位置|怎么走|楼在哪).*"))return "location";
+        if(s.matches(".*图书馆.*(介绍|基本信息|概况|简介).*"))return "library";
         if(s.contains("寒假"))return "winter";
         if(s.contains("暑假"))return "summer";
         if(s.contains("放假"))return "holiday";

@@ -266,5 +266,43 @@
     "verified": true,
     "active": true,
     "standard": false
+  },
+  {
+    "topic": "building",
+    "code": "AC04-EAST",
+    "version": 1,
+    "title": "东区 1 号教学楼 · 消歧测试",
+    "publisher": "课程项目组",
+    "scope": "仅用于课程测试",
+    "locator": "AC-04 同名教学楼测试记录",
+    "url": "https://github.com/Kai-ioi/campus-qa-system/blob/55e28463b104b1b5ccb0c173c55f6c4ef00b3438/docs/design/开发准备与验收矩阵.md",
+    "text": "【模拟数据】匹配到东区 1 号教学楼。此记录仅用于区分同名楼宇，不代表真实位置。",
+    "conditions": {
+      "zone": "东区"
+    },
+    "demo": true,
+    "published": true,
+    "verified": true,
+    "active": true,
+    "standard": false
+  },
+  {
+    "topic": "building",
+    "code": "AC04-NORTH",
+    "version": 1,
+    "title": "北区 1 号教学楼 · 消歧测试",
+    "publisher": "课程项目组",
+    "scope": "仅用于课程测试",
+    "locator": "AC-04 同名教学楼测试记录",
+    "url": "https://github.com/Kai-ioi/campus-qa-system/blob/55e28463b104b1b5ccb0c173c55f6c4ef00b3438/docs/design/开发准备与验收矩阵.md",
+    "text": "【模拟数据】匹配到北区 1 号教学楼。此记录仅用于区分同名楼宇，不代表真实位置。",
+    "conditions": {
+      "zone": "北区"
+    },
+    "demo": true,
+    "published": true,
+    "verified": true,
+    "active": true,
+    "standard": false
   }
 ]
