@@ -39,7 +39,7 @@ class DecisionService {
                 if(!s.containsKey("stage"))return clarify(List.of("stage"));
                 break;
             case "card":
-                if(s.containsKey("level")&&!"本科".equals(s.get("level")) ||
+                if(s.containsKey("group")||s.containsKey("level")&&!"本科".equals(s.get("level")) ||
                         s.containsKey("college")&&!"人文与传媒学院".equals(s.get("college")))
                     return Reply.simple("UNKNOWN","暂未核实适用于该人群的学生证补办流程，请咨询所在学院。");
                 break;
