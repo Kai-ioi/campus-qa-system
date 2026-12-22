@@ -1,6 +1,6 @@
 package cn.edu.campus.feedback;
 
-import cn.edu.campus.qa.DemoQuestions;
+import cn.edu.campus.qa.SessionService;
 import cn.edu.campus.knowledge.Catalog;
 import cn.edu.campus.security.Accounts.Identity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -12,16 +12,16 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/v1/feedback")
 class DemoFeedback {
-    private final DemoQuestions questions;
+    private final SessionService questions;
     private final Catalog catalog;
     private final Map<String,Ticket> tickets=new LinkedHashMap<>();
-    DemoFeedback(DemoQuestions questions,Catalog catalog){this.questions=questions;this.catalog=catalog;}
+    DemoFeedback(SessionService questions,Catalog catalog){this.questions=questions;this.catalog=catalog;}
     record Create(String answerId,String type){}
     record Change(String value){}
     record Ticket(String id,String owner,String answerId,String type,String source,String department,String status,String result){}
     private Ticket find(String id){
         var t=tickets.get(id);
-        if(t==null||!questions.exists(t.answerId())) throw new ResponseStatusException(NOT_FOUND);
+        if(t==null||!questions.answerExists(t.answerId())) throw new ResponseStatusException(NOT_FOUND);
         return t;
     }
     private boolean canHandle(Identity u,Ticket t){
@@ -29,7 +29,7 @@ class DemoFeedback {
     }
     @PostMapping
     synchronized Ticket submit(@AuthenticationPrincipal Identity u,@RequestBody Create input){
-        var a=questions.own(input.answerId(),u.userId());
+        var a=questions.answerOf(input.answerId(),u.userId());
         if(input.type()==null||!List.of("原文打不开","答案不准确","没解决问题").contains(input.type()))throw new ResponseStatusException(BAD_REQUEST);
         String dept=a.code().equals("DOC-13")?"1":"";
         var t=new Ticket(UUID.randomUUID().toString(),u.userId(),a.id(),input.type(),
@@ -38,11 +38,11 @@ class DemoFeedback {
     }
     @GetMapping("/mine")
     synchronized Object mine(@AuthenticationPrincipal Identity u){
-        return tickets.values().stream().filter(t->t.owner().equals(u.userId())&&questions.exists(t.answerId())).toList();
+        return tickets.values().stream().filter(t->t.owner().equals(u.userId())&&questions.answerExists(t.answerId())).toList();
     }
     @GetMapping("/unassigned")
     synchronized Object pending(){
-        return tickets.values().stream().filter(t->t.department().isEmpty()&&questions.exists(t.answerId()))
+        return tickets.values().stream().filter(t->t.department().isEmpty()&&questions.answerExists(t.answerId()))
             .map(t->Map.of("id",t.id(),"type",t.type(),"source",t.source(),"status",t.status())).toList();
     }
     @PostMapping("/{id}/assign")
@@ -54,7 +54,7 @@ class DemoFeedback {
     }
     @GetMapping("/work")
     synchronized Object work(@AuthenticationPrincipal Identity u){
-        return tickets.values().stream().filter(t->canHandle(u,t)&&questions.exists(t.answerId()))
+        return tickets.values().stream().filter(t->canHandle(u,t)&&questions.answerExists(t.answerId()))
             .map(t->Map.of("id",t.id(),"type",t.type(),"source",t.source(),"status",t.status(),"result",t.result())).toList();
     }
     @PostMapping("/{id}/{action:start|resolve}")

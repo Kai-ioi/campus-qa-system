@@ -40,7 +40,7 @@ class QuestionsTest {
         assertEquals("academicYear",first.at("/requiredConditions/0").asText());
         assertEquals(first,send(a,"","new",ask,200));
         send(a,"","new",Map.of("text","教务处电话"),409);
-        String id=first.path("questionId").asText(),url="/"+id+"/supplements";
+        String id=first.path("questionId").asText(),sid=first.path("sessionId").asText(),url="/"+id+"/supplements";
         var body=Map.of("text","26—27 学年");
         send(b,url,"a",body,404);
         var ans=send(a,url,"supplement",body,200);
@@ -50,13 +50,13 @@ class QuestionsTest {
         assertEquals(ans,send(a,url,"supplement",body,200));
         send(a,url,"late",body,409);
         send(a,"/"+id+"/retry","r",Map.of(),409);
-        var next=send(a,"","next",Map.of("sessionId",id,"text","那第二学期几号上课"),200);
+        var next=send(a,"","next",Map.of("sessionId",sid,"text","那第二学期几号上课"),200);
         assertTrue(next.path("message").asText().contains("2 月 22 日"));
-        var shifted=send(a,"","shift",Map.of("sessionId",id,"text","硕士奖学金怎么申请"),200);
+        var shifted=send(a,"","shift",Map.of("sessionId",sid,"text","硕士奖学金怎么申请"),200);
         assertEquals("assessmentYear",shifted.at("/requiredConditions/0").asText());
         var stop=send(a,"/"+shifted.path("questionId").asText()+"/cancel","end",Map.of(),200);
         assertEquals("ENDED",stop.path("kind").asText());
-        mvc.perform(delete("/api/v1/questions/demo/"+id).header("Authorization",a)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/sessions/"+sid).header("Authorization",a).header("X-Request-Id","del1")).andExpect(status().isNoContent());
         send(a,url,"supplement",body,404);
         send(token("academic01"),"","denied",ask,403);
     }
