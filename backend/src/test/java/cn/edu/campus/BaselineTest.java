@@ -94,15 +94,19 @@ class BaselineTest {
     }
     @Test void calendar() throws Exception{
         String student=token("student02");
-        var first=mvc.perform(post("/api/v1/questions/demo").header("Authorization",student)
+        var first=mvc.perform(post("/api/v1/questions").header("Authorization",student)
+            .header("X-Request-Id","cal1")
             .contentType("application/json").content("{\"text\":\"什么时候放寒假？\"}"))
             .andExpect(jsonPath("$.kind").value("CLARIFY")).andReturn().getResponse();
-        String id=mapper.readTree(first.getContentAsByteArray()).get("id").asText();
-        String input="{\"text\":\"2026—2027 学年\",\"parentId\":\""+id+"\",\"sessionId\":\""+id+"\"}";
-        mvc.perform(post("/api/v1/questions/demo").header("Authorization",student)
-            .contentType("application/json").content(input)).andExpect(jsonPath("$.code").value("DOC-13"));
-        mvc.perform(post("/api/v1/questions/demo").header("Authorization",token("student03"))
-            .contentType("application/json").content(input)).andExpect(status().isNotFound());
+        String qid=mapper.readTree(first.getContentAsByteArray()).get("questionId").asText();
+        mvc.perform(post("/api/v1/questions/"+qid+"/supplements").header("Authorization",student)
+            .header("X-Request-Id","cal2")
+            .contentType("application/json").content("{\"text\":\"2026—2027 学年\"}"))
+            .andExpect(jsonPath("$.citations[0].documentId").value("DOC-13"));
+        mvc.perform(post("/api/v1/questions/"+qid+"/supplements").header("Authorization",token("student03"))
+            .header("X-Request-Id","cal3")
+            .contentType("application/json").content("{\"text\":\"2026—2027 学年\"}"))
+            .andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/evidence/DOC-13").header("Authorization",student)).andExpect(status().isOk());
     }
 }

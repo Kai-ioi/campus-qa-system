@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,6 +21,7 @@ class QuestionsTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired DecisionService service;
+    @Autowired JdbcTemplate jdbc;
     private String token(String name) throws Exception{
         var r=mvc.perform(post("/api/v1/auth/login").contentType("application/json")
             .content(mapper.writeValueAsBytes(Map.of("username",name,"password","CampusDemo26!"))))
@@ -40,7 +42,7 @@ class QuestionsTest {
         assertEquals("academicYear",first.at("/requiredConditions/0").asText());
         assertEquals(first,send(a,"","new",ask,200));
         send(a,"","new",Map.of("text","教务处电话"),409);
-        String id=first.path("questionId").asText(),url="/"+id+"/supplements";
+        String id=first.path("questionId").asText(),sid=first.path("sessionId").asText(),url="/"+id+"/supplements";
         var body=Map.of("text","26—27 学年");
         send(b,url,"a",body,404);
         var ans=send(a,url,"supplement",body,200);
@@ -50,15 +52,70 @@ class QuestionsTest {
         assertEquals(ans,send(a,url,"supplement",body,200));
         send(a,url,"late",body,409);
         send(a,"/"+id+"/retry","r",Map.of(),409);
-        var next=send(a,"","next",Map.of("sessionId",id,"text","那第二学期几号上课"),200);
+        var next=send(a,"","next",Map.of("sessionId",sid,"text","那第二学期几号上课"),200);
         assertTrue(next.path("message").asText().contains("2 月 22 日"));
-        var shifted=send(a,"","shift",Map.of("sessionId",id,"text","硕士奖学金怎么申请"),200);
+        var shifted=send(a,"","shift",Map.of("sessionId",sid,"text","硕士奖学金怎么申请"),200);
         assertEquals("assessmentYear",shifted.at("/requiredConditions/0").asText());
         var stop=send(a,"/"+shifted.path("questionId").asText()+"/cancel","end",Map.of(),200);
         assertEquals("ENDED",stop.path("kind").asText());
-        mvc.perform(delete("/api/v1/questions/demo/"+id).header("Authorization",a)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/sessions/"+sid).header("Authorization",a).header("X-Request-Id","del1")).andExpect(status().isNoContent());
         send(a,url,"supplement",body,404);
         send(token("academic01"),"","denied",ask,403);
+    }
+
+    @Test void supplementRestoresWinterPriorAcrossTurns() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","w1q",Map.of("text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","w2q",Map.of("sessionId",sid,"text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        assertNotEquals(q1.path("questionId").asText(),q2.path("questionId").asText());
+        var ans=send(a,"/"+q2.path("questionId").asText()+"/supplements","w1s",Map.of("text","2026—2027 学年"),200);
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("DOC-13",ans.at("/citations/0/documentId").asText());
+        assertEquals(sid,ans.path("sessionId").asText());
+    }
+
+    @Test void supplementRestoresBuildingZoneAcrossTurns() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","b1q",Map.of("text","1号教学楼在哪"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        assertEquals("zone",q1.at("/requiredConditions/0").asText());
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","b2q",Map.of("sessionId",sid,"text","1号教学楼在哪"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        var ans=send(a,"/"+q2.path("questionId").asText()+"/supplements","b1s",Map.of("text","东区"),200);
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("AC04-EAST",ans.at("/citations/0/documentId").asText());
+    }
+
+    @Test void supplementDifferentTopicCreatesNewQuestion() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","d1q",Map.of("text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        String sid=q1.path("sessionId").asText();
+        var ans=send(a,"/"+q1.path("questionId").asText()+"/supplements","d1s",Map.of("text","图书馆的基本介绍"),200);
+        assertNotEquals(q1.path("questionId").asText(),ans.path("questionId").asText());
+        assertEquals(sid,ans.path("sessionId").asText());
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("DOC-03",ans.at("/citations/0/documentId").asText());
+    }
+
+    @Test void retryRestoresPriorWhenQuestionIdDiffers() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","r1q",Map.of("text","什么时候放寒假"),200);
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","r2q",Map.of("sessionId",sid,"text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        assertNotEquals(q1.path("questionId").asLong(),q2.path("questionId").asLong());
+        var sup=send(a,"/"+q2.path("questionId").asText()+"/supplements","r2s",Map.of("text","2026—2027 学年"),200);
+        assertEquals("ANSWER",sup.path("kind").asText());
+        // 人为把最新答复标记为 FAILED，构造失败重试场景，验证 retry 能按会话恢复上一轮意图。
+        jdbc.update("update qa_answer set kind='FAILED' where id=?",sup.path("answerId").asLong());
+        var retried=send(a,"/"+q2.path("questionId").asText()+"/retry","r2r",Map.of(),200);
+        assertEquals("ANSWER",retried.path("kind").asText());
+        assertEquals("DOC-13",retried.at("/citations/0/documentId").asText());
     }
 
     @Test void ambiguousBuildingRequiresEvidence(){
