@@ -18,7 +18,7 @@ const messages=ref<Message[]>([])
 const sessions=ref<Session[]>([])
 const prompts=ref<Prompt[]>([])
 const sid=ref(''),text=ref(''),busy=ref(false),loading=ref(true)
-const selected=ref<Answer>(),dialog=ref<HTMLDialogElement>(),reason=ref('原文打不开')
+const selected=ref<Answer>(),dialog=ref<HTMLDialogElement>(),reason=ref('BROKEN_LINK')
 const labels:Record<string,string>={ANSWER:'有据答复',GUIDE:'查询指引',UNKNOWN:'无法确认',CLARIFY:'需要补充',FAILED:'服务异常',CONFLICT:'资料冲突',ENDED:'追问已结束'}
 const last=computed(()=>messages.value.at(-1)?.answer)
 
@@ -127,6 +127,6 @@ async function remove(id:string){
 <form class="composer" @submit.prevent="send()"><input aria-label="问题" maxlength="400" v-model="text" placeholder="输入你想了解的校园事务…" required><button class="primary" :disabled="busy"><Promotion/>{{busy?'发送中':'发送'}}</button></form>
 <small>课程资料仅供演示，实际安排请核对原文。请勿输入密码、证件等个人信息。</small>
 <dialog ref="dialog"><form @submit.prevent="submit"><h2>反馈此答复</h2><p>{{selected?.message}}</p>
-<label>反馈原因<select v-model="reason"><option>原文打不开</option><option>答案不准确</option><option>没解决问题</option></select></label>
+<label>反馈原因<select v-model="reason"><option value="BROKEN_LINK">原文打不开</option><option value="INACCURATE">答案不准确</option><option value="UNRESOLVED">没解决问题</option></select></label>
 <div class="row"><button class="primary">提交反馈</button><button type="button" @click="dialog?.close()">取消</button></div></form></dialog>
 </template></template>
