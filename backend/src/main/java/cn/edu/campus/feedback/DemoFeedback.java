@@ -1,7 +1,7 @@
 package cn.edu.campus.feedback;
 
 import cn.edu.campus.qa.DemoQuestions;
-import cn.edu.campus.knowledge.Catalog;
+import cn.edu.campus.knowledge.KnowledgeService;
 import cn.edu.campus.security.Accounts.Identity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -13,9 +13,9 @@ import java.util.*;
 @RequestMapping("/api/v1/feedback")
 class DemoFeedback {
     private final DemoQuestions questions;
-    private final Catalog catalog;
+    private final KnowledgeService catalog;
     private final Map<String,Ticket> tickets=new LinkedHashMap<>();
-    DemoFeedback(DemoQuestions questions,Catalog catalog){this.questions=questions;this.catalog=catalog;}
+    DemoFeedback(DemoQuestions questions,KnowledgeService catalog){this.questions=questions;this.catalog=catalog;}
     record Create(String answerId,String type){}
     record Change(String value){}
     record Ticket(String id,String owner,String answerId,String type,String source,String department,String status,String result){}
