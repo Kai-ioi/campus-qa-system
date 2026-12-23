@@ -59,9 +59,17 @@ async function supplement(qid:string,q:string){
   try{
     const a=await api<Answer>('/questions/'+qid+'/supplements',{text:q})
     sid.value=a.sessionId
-    messages.value.push({text:q,answer:a})
+    messages.value.push({text:q,answer:a});text.value=''
     await nextTick();window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'})
   }finally{busy.value=false}
+}
+
+function send(){
+  const q=text.value
+  if(!q.trim()||busy.value)return
+  const lastAnswer=last.value
+  if(lastAnswer && lastAnswer.kind==='CLARIFY')supplement(lastAnswer.questionId,q)
+  else ask(q)
 }
 
 async function change(a:Answer,action:'cancel'|'retry'){
@@ -116,7 +124,7 @@ async function remove(id:string){
 <button v-else-if="m.answer.kind==='FAILED' && last?.answerId===m.answer.answerId" @click="change(m.answer,'retry')">重新尝试</button>
 <button v-else-if="!['CLARIFY','ENDED'].includes(m.answer.kind)" class="plain" @click="report(m.answer)">反馈此答复</button></section></div>
 </template>
-<form class="composer" @submit.prevent="ask(text)"><input aria-label="问题" maxlength="400" v-model="text" placeholder="输入你想了解的校园事务…" required><button class="primary" :disabled="busy"><Promotion/>{{busy?'发送中':'发送'}}</button></form>
+<form class="composer" @submit.prevent="send()"><input aria-label="问题" maxlength="400" v-model="text" placeholder="输入你想了解的校园事务…" required><button class="primary" :disabled="busy"><Promotion/>{{busy?'发送中':'发送'}}</button></form>
 <small>课程资料仅供演示，实际安排请核对原文。请勿输入密码、证件等个人信息。</small>
 <dialog ref="dialog"><form @submit.prevent="submit"><h2>反馈此答复</h2><p>{{selected?.message}}</p>
 <label>反馈原因<select v-model="reason"><option>原文打不开</option><option>答案不准确</option><option>没解决问题</option></select></label>
