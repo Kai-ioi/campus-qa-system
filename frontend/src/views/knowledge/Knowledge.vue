@@ -1,39 +1,289 @@
 <script setup lang="ts">
-import {ref,onMounted,computed} from 'vue'
-import {useRoute} from 'vue-router'
-import {api,toast} from '../../api/client'
+import { ref, onMounted, computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { api, toast } from '../../api/client'
 import Evidence from '../../components/Evidence.vue'
-interface Doc {code:string;title:string;version:number;scope_label:string;draft:string;active:boolean;logs:string[]}
-const route=useRoute(),list=ref<Doc[]>([]),filter=ref(''),loading=ref(true),modal=ref<HTMLDialogElement>(),selected=ref<Doc>(),note=ref(''),mode=ref('')
-const versions=computed(()=>route.path==='/versions')
-const shown=computed(()=>list.value.filter(d=>d.title.includes(filter.value.trim())))
-onMounted(async()=>{try{list.value=await api<Doc[]>('/documents')}finally{loading.value=false}})
-function edit(d:Doc,m:string){selected.value=d;mode.value=m;note.value=m==='draft'?d.draft:'';modal.value?.showModal()}
-async function save(d:Doc,action:string){
- if(action==='publish'&&!confirm('确认已核对来源、内容及范围，并在演示系统内发布？'))return
- try{
- list.value=await api<Doc[]>('/documents/'+d.code+'/demo',{action,note:note.value,version:d.version})
- modal.value?.close();toast('演示状态已更新')
- }catch(e){if(action==='fail')toast('模拟发布失败，当前版本与草稿保持原状');else throw e}
+
+interface FactEntry { factId?: string; topic: string; scope?: string; locator?: string; text: string; conditions?: Record<string,string>; scopeIndex?: number; scopeId?: string }
+interface ScopeView { scopeId?: string; campus?: string; college?: string; studentType?: string; grade?: string; term?: string; validFrom?: string; validUntil?: string; supersededByScopeIds?: string[] }
+interface Draft { title: string; categoryId: string; departmentId: string; publisher: string; summary?: string; sourceUrl?: string; attachmentKey?: string; officialDate?: string; checkedAt?: string; facts: FactEntry[]; scopes: ScopeView[]; demo: boolean }
+interface Version { documentId: string; versionId: string; versionNo: number; state: string; document: Draft; lockRev: number; publishedAt?: string; collectedAt?: string }
+interface LogEntry { actor: string; action: string; timestamp: string; note: string }
+
+const stateLabel: Record<string,string> = { DRAFT:'草稿', PENDING:'待核实', PUBLISHED:'已发布', DISABLED:'已停用' }
+const deptName: Record<string,string> = { '1':'教务处', '2':'图书馆' }
+const catName: Record<string,string> = { '1':'教务资料', '2':'图书馆服务' }
+const topicOptions = [
+  { value:'winter', label:'寒假安排' }, { value:'summer', label:'暑期安排' },
+  { value:'calendar', label:'校历' }, { value:'arrival', label:'报到安排' },
+  { value:'classes', label:'课程安排' }, { value:'gate', label:'南门位置' },
+  { value:'building', label:'教学楼位置' }, { value:'location', label:'位置查询' },
+  { value:'library', label:'图书馆介绍' }, { value:'phone', label:'办公电话' },
+  { value:'award', label:'奖助学金' }, { value:'plan', label:'开课计划' },
+  { value:'registration', label:'注册安排' }, { value:'card', label:'学生证补办' }
+]
+
+const route = useRoute()
+const list = ref<Version[]>([])
+const loading = ref(true)
+const filter = ref('')
+const historyMode = computed(() => route.path === '/versions')
+
+const detail = ref<Version>()
+const versions = ref<Version[]>([])
+const logs = ref<LogEntry[]>([])
+const detailLoading = ref(false)
+
+const form = ref<Draft>(emptyDraft())
+const formMode = ref<'create'|'edit'>('create')
+const editingVersionId = ref('')
+const formError = ref('')
+const formDialog = ref<HTMLDialogElement>()
+
+const publishDialog = ref<HTMLDialogElement>()
+const publishTarget = ref<Version>()
+const publishVerified = ref(true)
+const publishReplaceAll = ref(true)
+
+const checkDialog = ref<HTMLDialogElement>()
+const checkTarget = ref<Version>()
+const checkMode = ref<'disable'|'pending'>('disable')
+const checkReason = ref('')
+
+function emptyDraft(): Draft {
+  return { title:'', categoryId:'1', departmentId:'1', publisher:'', sourceUrl:'', summary:'',
+    facts:[], scopes:[{ campus:'', college:'', studentType:'', grade:'', term:'' }], demo:true }
 }
+
+onMounted(load)
+
+async function load() {
+  loading.value = true
+  try { list.value = await api<Version[]>('/documents') } finally { loading.value = false }
+}
+const shown = computed(() => list.value.filter(v => (v.document.title||'').includes(filter.value.trim()) || v.documentId.includes(filter.value.trim())))
+
+async function openDetail(v: Version) {
+  detailLoading.value = true
+  try {
+    detail.value = v
+    versions.value = await api<Version[]>(`/documents/${v.documentId}/versions`)
+    logs.value = await api<LogEntry[]>(`/documents/${v.documentId}/logs`)
+  } finally { detailLoading.value = false }
+}
+function back() { detail.value = undefined }
+
+function openCreate() { form.value = emptyDraft(); formMode.value = 'create'; editingVersionId.value = ''; formError.value = ''; formDialog.value?.showModal() }
+function openEdit(v: Version) {
+  form.value = { title:v.document.title, categoryId:v.document.categoryId, departmentId:v.document.departmentId,
+    publisher:v.document.publisher, summary:v.document.summary||'', sourceUrl:v.document.sourceUrl||'',
+    attachmentKey:v.document.attachmentKey||'', officialDate:v.document.officialDate||'', checkedAt:v.document.checkedAt||'',
+    facts:(v.document.facts||[]).map(f => ({ topic:f.topic, scope:f.scope||'', locator:f.locator||'', text:f.text })),
+    scopes:(v.document.scopes||[]).map(s => ({ campus:s.campus||'', college:s.college||'', studentType:s.studentType||'', grade:s.grade||'', term:s.term||'' })),
+    demo:v.document.demo }
+  formMode.value = 'edit'; editingVersionId.value = v.versionId; formError.value = ''; formDialog.value?.showModal()
+}
+function addFact() { form.value.facts.push({ topic:'', text:'' }) }
+function removeFact(i: number) { form.value.facts.splice(i, 1) }
+function addScope() { form.value.scopes.push({ campus:'', college:'', studentType:'', grade:'', term:'' }) }
+function removeScope(i: number) { form.value.scopes.splice(i, 1) }
+
+function validateForm(): string {
+  if (!form.value.title.trim()) return '请填写资料标题'
+  if (!form.value.publisher.trim()) return '请填写原发布部门'
+  const url = (form.value.sourceUrl || '').trim()
+  if (url && !/^https?:\/\/[^\s]+$/.test(url)) return '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
+  for (let i = 0; i < form.value.facts.length; i++) {
+    const f = form.value.facts[i]
+    if (!f.topic.trim()) return `关键条目 ${i + 1} 缺少主题`
+    if (!f.text.trim()) return `关键条目 ${i + 1} 缺少条目文本`
+  }
+  return ''
+}
+
+async function submitForm() {
+  formError.value = ''
+  const err = validateForm()
+  if (err) { formError.value = err; return }
+  try {
+    if (formMode.value === 'create') {
+      await api<Version>('/documents', form.value)
+    } else {
+      await api<Version>(`/versions/${editingVersionId.value}`, { lockRev: currentLockRev(), draft: form.value }, 'PUT')
+    }
+    formDialog.value?.close()
+    await load()
+    if (detail.value) await openDetail(detail.value)
+    toast(formMode.value === 'create' ? '已创建草稿' : '草稿已保存')
+  } catch (e) {
+    formError.value = (e as Error).message || '保存失败，请重试'
+  }
+}
+function currentLockRev(): number {
+  return versions.value.find(v => v.versionId === editingVersionId.value)?.lockRev ?? detail.value?.lockRev ?? 0
+}
+
+function openPublish(v: Version) { publishTarget.value = v; publishVerified.value = true; publishReplaceAll.value = v.versionNo > 1; publishDialog.value?.showModal() }
+async function submitPublish() {
+  const t = publishTarget.value!
+  await api<Version>(`/versions/${t.versionId}/publish`,
+    { lockRev: t.lockRev, replacements: buildReplacements(t), verified: publishVerified.value })
+  toast('已发布'); publishDialog.value?.close(); await load()
+  if (detail.value) await openDetail(detail.value)
+}
+function buildReplacements(target: Version): { oldScopeId: string; newScopeId: string }[] {
+  if (!publishReplaceAll.value) return []
+  const prev = versions.value.find(v => v.versionNo === target.versionNo - 1)
+  if (!prev) return []
+  const old = prev.document.scopes || [], neu = target.document.scopes || []
+  const out: { oldScopeId: string; newScopeId: string }[] = []
+  for (let i = 0; i < Math.min(old.length, neu.length); i++)
+    if (old[i].scopeId && neu[i].scopeId) out.push({ oldScopeId: old[i].scopeId!, newScopeId: neu[i].scopeId! })
+  return out
+}
+
+async function revise(v: Version) {
+  if (!confirm('依据当前版本另建一个修订草稿？')) return
+  await api<Version>(`/versions/${v.versionId}/revise`, { lockRev: v.lockRev })
+  toast('已另建修订草稿'); await load()
+  if (detail.value) await openDetail(detail.value)
+}
+function openCheck(v: Version, mode: 'disable'|'pending') { checkTarget.value = v; checkMode.value = mode; checkReason.value = ''; checkDialog.value?.showModal() }
+async function submitCheck() {
+  const t = checkTarget.value!
+  if (!checkReason.value.trim()) { toast('请填写原因'); return }
+  await api<Version>(`/versions/${t.versionId}/${checkMode.value}`, { lockRev: t.lockRev, reason: checkReason.value })
+  toast(checkMode.value === 'disable' ? '已停用' : '已标记待核实'); checkDialog.value?.close(); await load()
+  if (detail.value) await openDetail(detail.value)
+}
+
+function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '—' }
 </script>
+
 <template>
-<div class="row between"><h1>{{versions?'版本与日志':'资料管理'}}</h1><button v-if="!versions" @click="edit({} as Doc,'new')">＋ 新增资料</button></div>
-<p>仅展示已授权的课程演示资料。版本变动仅在本次服务运行期间有效。</p>
-<input class="search" placeholder="按资料标题筛选" aria-label="筛选资料" v-model="filter">
-<section v-if="loading">加载中…</section><section v-else-if="!shown.length">暂无匹配的授权资料。</section>
-<section v-for="d in shown" :key="d.code">
-<div class="row between"><h2>{{d.title}} · v{{d.version}}</h2><span class="status">{{d.active?'已发布':'已停用'}}</span></div>
-<p>{{d.code}}　·　{{d.scope_label}}</p>
-<template v-if="versions"><p v-for="(l,i) in d.logs" :key="i">{{l}}</p><small>初始版本 v1 · 演示种子</small></template>
-<template v-else>
-<div class="row"><Evidence v-if="d.code==='DOC-13'" :code="d.code"/><button @click="edit(d,'draft')">{{d.draft?'编辑草稿':'新建修订草稿'}}</button><button v-if="d.active" @click="edit(d,'disable')" class="red">停用</button></div>
-<div class="cite" v-if="d.draft"><b>草稿 v{{d.version+1}}</b><p>{{d.draft}}</p><div class="row"><button class="primary" @click="save(d,'publish')">核对并发布</button><button @click="save(d,'fail')">模拟发布失败</button></div></div>
-</template></section>
-<dialog ref="modal"><form v-if="selected" @submit.prevent="save(selected,mode)">
-<h2>{{mode==='new'?'新增资料 · 表单预览':selected.title}}</h2>
-<template v-if="mode==='new'"><p>框架预览，正式资料录入在业务开发阶段实现。</p><label v-for="field in ['标题','原发布部门','原文链接','适用范围','关键条目']" :key="field">{{field}}<input disabled placeholder="待接入"></label></template>
-<template v-else><label>{{mode==='draft'?'修订说明（仅演示版本切换）':'停用原因'}}<textarea maxlength="180" required v-model="note"></textarea></label>
-<button class="primary">{{mode==='draft'?'保存草稿':'确认停用'}}</button></template>
-<button type="button" @click="modal?.close()">关闭</button></form></dialog>
+<div class="row between"><h1>{{ historyMode ? '版本与日志' : '资料管理' }}</h1>
+<button v-if="!historyMode" class="primary" @click="openCreate">＋ 新增资料</button></div>
+<p v-if="!historyMode">仅展示授权范围内的资料。草稿与待核实版本不会用于答复，发布后学生可检索到。</p>
+
+<!-- 资料详情 -->
+<template v-if="detail">
+<div class="row between"><button class="plain" @click="back">← 返回列表</button><span class="status">{{ stateLabel[detail.state] }}</span></div>
+<section>
+  <div class="row between"><h2>{{ detail.document.title }} · v{{ detail.versionNo }}</h2>
+    <span v-if="detail.document.demo" class="badge">课程演示</span></div>
+  <p>{{ detail.documentId }}　·　{{ deptName[detail.document.departmentId] }} / {{ catName[detail.document.categoryId] }}　·　{{ detail.document.publisher }}</p>
+  <p v-if="detail.document.summary">{{ detail.document.summary }}</p>
+  <div class="row">
+    <a v-if="detail.document.sourceUrl?.startsWith('https://')" :href="detail.document.sourceUrl" target="_blank" rel="noopener noreferrer">原文链接 ↗</a>
+    <Evidence v-if="detail.document.sourceUrl?.startsWith('/api/v1/evidence/')" :code="detail.documentId"/>
+  </div>
+</section>
+
+<h3>关键条目</h3>
+<section v-if="!detail.document.facts?.length">暂无条目</section>
+<section v-for="(f,i) in detail.document.facts" :key="i" class="cite">
+  <b>{{ f.topic }}</b> <small v-if="f.locator">· {{ f.locator }}</small><p>{{ f.text }}</p>
+</section>
+
+<h3>适用范围</h3>
+<section v-if="!detail.document.scopes?.length">未设置范围</section>
+<section v-for="(s,i) in detail.document.scopes" :key="i">
+  <p>校区 {{ s.campus||'不限' }} · 学院 {{ s.college||'不限' }} · 对象 {{ s.studentType||'不限' }} · 年级 {{ s.grade||'不限' }} · 学期 {{ s.term||'不限' }}</p>
+</section>
+
+<div class="row">
+  <button v-if="detail.state==='DRAFT'" @click="openEdit(detail)">编辑草稿</button>
+  <button v-if="detail.state==='DRAFT'||detail.state==='PENDING'" class="primary" @click="openPublish(detail)">核对并发布</button>
+  <button v-if="detail.state==='PUBLISHED'||detail.state==='DISABLED'" @click="revise(detail)">另建修订草稿</button>
+  <button v-if="detail.state==='PUBLISHED'" @click="openCheck(detail,'pending')">登记待核实</button>
+  <button v-if="detail.state==='PUBLISHED'" class="red" @click="openCheck(detail,'disable')">停用</button>
+</div>
+
+<h3>历史版本</h3>
+<section v-if="detailLoading">加载中…</section>
+<section v-else-if="!versions.length">暂无记录</section>
+<section v-for="v in versions" :key="v.versionId" class="row between">
+  <b>v{{ v.versionNo }} · {{ stateLabel[v.state] }}</b>
+  <small>{{ v.publishedAt ? '发布于 ' + fmt(v.publishedAt) : '收录于 ' + fmt(v.collectedAt) }}</small>
+</section>
+
+<h3>维护日志</h3>
+<section v-if="detailLoading">加载中…</section>
+<section v-else-if="!logs.length">暂无记录</section>
+<section v-for="(l,i) in logs" :key="i" class="cite"><b>{{ l.actor||'系统' }}</b> · {{ l.action }} · <small>{{ fmt(l.timestamp) }}</small><p v-if="l.note">{{ l.note }}</p></section>
 </template>
+
+<!-- 资料列表 -->
+<template v-else>
+<input class="search" placeholder="按标题或编号筛选" aria-label="筛选资料" v-model="filter">
+<section v-if="loading">加载中…</section>
+<section v-else-if="!shown.length">暂无匹配的授权资料。</section>
+<div v-for="v in shown" :key="v.versionId" class="doc">
+  <div class="row between"><h2>{{ v.document.title }} · v{{ v.versionNo }}</h2><span class="status">{{ stateLabel[v.state] }}</span></div>
+  <p>{{ v.documentId }}　·　{{ deptName[v.document.departmentId] }} / {{ catName[v.document.categoryId] }}　·　{{ v.document.publisher }}</p>
+  <div class="row">
+    <button class="plain" @click="openDetail(v)">版本与日志</button>
+    <template v-if="!historyMode">
+      <button v-if="v.state==='DRAFT'" @click="openEdit(v)">编辑草稿</button>
+      <button v-if="v.state==='DRAFT'||v.state==='PENDING'" class="primary" @click="openPublish(v)">核对并发布</button>
+      <button v-if="v.state==='PUBLISHED'||v.state==='DISABLED'" @click="revise(v)">另建修订草稿</button>
+      <button v-if="v.state==='PUBLISHED'" @click="openCheck(v,'pending')">登记待核实</button>
+      <button v-if="v.state==='PUBLISHED'" class="red" @click="openCheck(v,'disable')">停用</button>
+    </template>
+  </div>
+</div>
+</template>
+
+<dialog ref="formDialog"><form v-if="form" @submit.prevent="submitForm" novalidate>
+<h2>{{ formMode==='create' ? '新增资料' : '编辑草稿' }}</h2>
+<p class="form-hint">带 <span class="req">*</span> 的字段为必填项</p>
+<p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+<label>标题<span class="req">*</span><input v-model="form.title" required maxlength="200"></label>
+<label>原发布部门<span class="req">*</span><input v-model="form.publisher" required maxlength="120"></label>
+<div class="row">
+<label>所属部门<span class="req">*</span><select v-model="form.departmentId"><option value="1">教务处</option><option value="2">图书馆</option></select></label>
+<label>资料分类<span class="req">*</span><select v-model="form.categoryId"><option value="1">教务资料</option><option value="2">图书馆服务</option></select></label>
+</div>
+<small>当前版本仅支持教务处与图书馆两个部门及其对应资料分类，跨部门操作将被拒绝。</small>
+<label>原文链接<input v-model="form.sourceUrl" placeholder="https://… 或附件编号"></label>
+<label>摘要<textarea v-model="form.summary" maxlength="500"></textarea></label>
+<label class="row"><input type="checkbox" v-model="form.demo"> 课程演示资料（学生端显示演示标识）</label>
+
+<h3>关键条目</h3>
+<div v-for="(f,i) in form.facts" :key="i" class="cite">
+  <div class="row"><label>主题<span class="req">*</span><select v-model="f.topic"><option value="" disabled>请选择主题</option><option v-for="t in topicOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></label><button type="button" class="red" @click="removeFact(i)">删除</button></div>
+  <label>条目文本<span class="req">*</span><textarea v-model="f.text" required></textarea></label>
+  <label>原文位置<input v-model="f.locator" placeholder="如 校历右下方"></label>
+</div>
+<button type="button" @click="addFact">＋ 添加入口</button>
+
+<h3>适用范围</h3>
+<div v-for="(s,i) in form.scopes" :key="i" class="cite">
+  <div class="row"><label>校区<input v-model="s.campus"></label><label>学院<input v-model="s.college"></label><button type="button" class="red" @click="removeScope(i)">删除</button></div>
+  <div class="row"><label>对象<input v-model="s.studentType"></label><label>年级<input v-model="s.grade"></label><label>学期<input v-model="s.term"></label></div>
+</div>
+<button type="button" @click="addScope">＋ 添加范围</button>
+
+<div class="row"><button class="primary">保存草稿</button><button type="button" @click="formDialog?.close()">关闭</button></div>
+</form></dialog>
+
+<dialog ref="publishDialog"><form v-if="publishTarget" @submit.prevent="submitPublish">
+<h2>核对并发布 · v{{ publishTarget.versionNo }}</h2>
+<p>发布前请核对来源、条目与适用范围。发布后学生可按适用范围检索到该版本。</p>
+<label class="row"><input type="checkbox" v-model="publishVerified"> 我已核对来源与内容</label>
+<label v-if="publishTarget.versionNo>1" class="row"><input type="checkbox" v-model="publishReplaceAll"> 完全替代前一版本（新问题采用本版）</label>
+<div class="row"><button class="primary" :disabled="!publishVerified">确认发布</button><button type="button" @click="publishDialog?.close()">关闭</button></div>
+</form></dialog>
+
+<dialog ref="checkDialog"><form v-if="checkTarget" @submit.prevent="submitCheck">
+<h2>{{ checkMode==='disable' ? '停用资料' : '登记待核实' }} · v{{ checkTarget.versionNo }}</h2>
+<label>{{ checkMode==='disable' ? '停用原因' : '原因（如来源失效）' }}<textarea v-model="checkReason" required maxlength="200"></textarea></label>
+<div class="row"><button class="primary">{{ checkMode==='disable' ? '确认停用' : '确认登记' }}</button><button type="button" @click="checkDialog?.close()">关闭</button></div>
+</form></dialog>
+</template>
+
+<style scoped>
+.req { color: #d9534f; }
+.form-hint { color: #666; font-size: 13px; }
+.form-error { color: #b3261e; background: #fdecea; padding: 8px 10px; border-radius: 6px; }
+</style>

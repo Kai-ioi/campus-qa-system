@@ -29,7 +29,9 @@ public class Errors {
     }
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<?> handle(ResponseStatusException e,HttpServletRequest req) {
-        return ResponseEntity.status(e.getStatusCode()).body(body(e.getStatusCode().value(),req));
+        Map<String,Object> b=new LinkedHashMap<>(body(e.getStatusCode().value(),req));
+        if(e.getReason()!=null && !e.getReason().isBlank()) b.put("message",e.getReason());
+        return ResponseEntity.status(e.getStatusCode()).body(b);
     }
     @ExceptionHandler({MethodArgumentNotValidException.class,HttpMessageNotReadableException.class})
     ResponseEntity<?> invalid(HttpServletRequest req) {return ResponseEntity.badRequest().body(body(400,req));}
