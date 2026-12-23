@@ -5,6 +5,7 @@ import cn.edu.campus.security.Accounts.Identity;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -115,5 +116,43 @@ class KnowledgeTest {
         assertTrue(yi.text().contains("3 月 15 日"));
         // 旧甲范围未被恢复
         assertTrue(facts.stream().noneMatch(f -> "甲学院".equals(f.conditions().get("college")) && f.version() == 1));
+    }
+
+    @Test void draftValidation() {
+        var u = academic();
+        var scopes = List.of(scope(""));
+        // 缺少标题
+        var noTitle = new Draft("", "1", "1", "教务处", null, "https://www.nbu.edu.cn/a", null, null, null, List.of(), scopes, false);
+        assertReason(assertThrows(ResponseStatusException.class, () -> service.createDocument(u, noTitle, "req")), "标题");
+        // 缺少原发布部门
+        var noPublisher = new Draft("标题", "1", "1", "", null, "https://www.nbu.edu.cn/a", null, null, null, List.of(), scopes, false);
+        assertReason(assertThrows(ResponseStatusException.class, () -> service.createDocument(u, noPublisher, "req")), "发布部门");
+        // 原文链接格式错误
+        var badUrl = new Draft("标题", "1", "1", "教务处", null, "not-a-url", null, null, null, List.of(), scopes, false);
+        assertReason(assertThrows(ResponseStatusException.class, () -> service.createDocument(u, badUrl, "req")), "链接");
+        // 条目文本为空
+        var emptyText = new Draft("标题", "1", "1", "教务处", null, "https://www.nbu.edu.cn/a", null, null, null,
+                List.of(fact("phone", "", Map.of(), 0)), scopes, false);
+        assertReason(assertThrows(ResponseStatusException.class, () -> service.createDocument(u, emptyText, "req")), "条目文本");
+        // 主题为空
+        var emptyTopic = new Draft("标题", "1", "1", "教务处", null, "https://www.nbu.edu.cn/a", null, null, null,
+                List.of(fact("", "文本", Map.of(), 0)), scopes, false);
+        assertReason(assertThrows(ResponseStatusException.class, () -> service.createDocument(u, emptyTopic, "req")), "主题");
+        // 空条目数组允许保存草稿
+        var emptyFacts = new Draft("标题", "1", "1", "教务处", null, "https://www.nbu.edu.cn/a", null, null, null, List.of(), scopes, false);
+        assertEquals("DRAFT", service.createDocument(u, emptyFacts, "req").state());
+        // 正确链接 + 中文主题不影响后端 topic 标识（后端只存英文 topic）
+        var ok = new Draft("标题", "1", "1", "教务处", null, "https://www.nbu.edu.cn/ok.htm", null, null, null,
+                List.of(fact("winter", "寒假安排文本", Map.of(), 0)), scopes, false);
+        var created = service.createDocument(u, ok, "req");
+        var published = service.publish(u, created.versionId(), new Publish(created.lockRev(), List.of(), true), "req");
+        assertTrue(service.publishedFacts().stream()
+                .anyMatch(f -> f.code().equals(created.documentId()) && "winter".equals(f.topic()) && f.text().contains("寒假安排文本")));
+    }
+
+    private void assertReason(ResponseStatusException e, String keyword) {
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertNotNull(e.getReason());
+        assertTrue(e.getReason().contains(keyword), e.getReason());
     }
 }

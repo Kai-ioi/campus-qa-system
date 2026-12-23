@@ -16,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -127,8 +128,7 @@ public class KnowledgeService {
 
     @Transactional
     public Version createDocument(Identity u, Draft draft, String requestId) {
-        if (draft == null || blank(draft.title()) || blank(draft.publisher()))
-            throw new ResponseStatusException(BAD_REQUEST);
+        validateDraft(draft);
         long deptId = parseId(draft.departmentId());
         long catId = parseId(draft.categoryId());
         checkMaintain(u, "PUBLISH", deptId, catId);
@@ -153,7 +153,7 @@ public class KnowledgeService {
         if (!"DRAFT".equals(v.status())) throw conflict();
         if (v.lockRev() != edit.lockRev()) throw conflict();
         var d = edit.draft();
-        if (d == null || blank(d.title()) || blank(d.publisher())) throw new ResponseStatusException(BAD_REQUEST);
+        validateDraft(d);
         db.update("""
             update kb_document_version set title=?, summary=?, publisher=?, source_uri=?, attachment_key=?,
               official_date=?, checked_at=?, is_demo=?, lock_rev=lock_rev+1 where id=? and lock_rev=?
@@ -535,6 +535,32 @@ public class KnowledgeService {
 
     private static boolean blank(String s) {
         return s == null || s.isBlank();
+    }
+
+    private static void validateDraft(Draft d) {
+        if (d == null) throw new ResponseStatusException(BAD_REQUEST, "请填写资料内容");
+        if (blank(d.title())) throw new ResponseStatusException(BAD_REQUEST, "请填写资料标题");
+        if (blank(d.publisher())) throw new ResponseStatusException(BAD_REQUEST, "请填写原发布部门");
+        if (blank(d.categoryId()) || blank(d.departmentId()))
+            throw new ResponseStatusException(BAD_REQUEST, "请选择所属部门和资料分类");
+        if (!blank(d.sourceUrl()) && !isValidUrl(d.sourceUrl()))
+            throw new ResponseStatusException(BAD_REQUEST, "原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址");
+        if (d.facts() != null) {
+            for (var f : d.facts()) {
+                if (blank(f.topic())) throw new ResponseStatusException(BAD_REQUEST, "关键条目缺少主题");
+                if (blank(f.text())) throw new ResponseStatusException(BAD_REQUEST, "关键条目缺少条目文本");
+            }
+        }
+    }
+
+    private static boolean isValidUrl(String s) {
+        try {
+            URI uri = URI.create(s.trim());
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && !uri.getHost().isBlank();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static String nullIfBlank(String s) {

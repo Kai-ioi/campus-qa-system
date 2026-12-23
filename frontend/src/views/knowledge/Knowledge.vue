@@ -13,7 +13,15 @@ interface LogEntry { actor: string; action: string; timestamp: string; note: str
 const stateLabel: Record<string,string> = { DRAFT:'草稿', PENDING:'待核实', PUBLISHED:'已发布', DISABLED:'已停用' }
 const deptName: Record<string,string> = { '1':'教务处', '2':'图书馆' }
 const catName: Record<string,string> = { '1':'教务资料', '2':'图书馆服务' }
-const topics = ['winter','summer','calendar','arrival','classes','gate','building','location','library','phone','award','plan','registration','card']
+const topicOptions = [
+  { value:'winter', label:'寒假安排' }, { value:'summer', label:'暑期安排' },
+  { value:'calendar', label:'校历' }, { value:'arrival', label:'报到安排' },
+  { value:'classes', label:'课程安排' }, { value:'gate', label:'南门位置' },
+  { value:'building', label:'教学楼位置' }, { value:'location', label:'位置查询' },
+  { value:'library', label:'图书馆介绍' }, { value:'phone', label:'办公电话' },
+  { value:'award', label:'奖助学金' }, { value:'plan', label:'开课计划' },
+  { value:'registration', label:'注册安排' }, { value:'card', label:'学生证补办' }
+]
 
 const route = useRoute()
 const list = ref<Version[]>([])
@@ -29,6 +37,7 @@ const detailLoading = ref(false)
 const form = ref<Draft>(emptyDraft())
 const formMode = ref<'create'|'edit'>('create')
 const editingVersionId = ref('')
+const formError = ref('')
 const formDialog = ref<HTMLDialogElement>()
 
 const publishDialog = ref<HTMLDialogElement>()
@@ -64,7 +73,7 @@ async function openDetail(v: Version) {
 }
 function back() { detail.value = undefined }
 
-function openCreate() { form.value = emptyDraft(); formMode.value = 'create'; editingVersionId.value = ''; formDialog.value?.showModal() }
+function openCreate() { form.value = emptyDraft(); formMode.value = 'create'; editingVersionId.value = ''; formError.value = ''; formDialog.value?.showModal() }
 function openEdit(v: Version) {
   form.value = { title:v.document.title, categoryId:v.document.categoryId, departmentId:v.document.departmentId,
     publisher:v.document.publisher, summary:v.document.summary||'', sourceUrl:v.document.sourceUrl||'',
@@ -72,24 +81,43 @@ function openEdit(v: Version) {
     facts:(v.document.facts||[]).map(f => ({ topic:f.topic, scope:f.scope||'', locator:f.locator||'', text:f.text })),
     scopes:(v.document.scopes||[]).map(s => ({ campus:s.campus||'', college:s.college||'', studentType:s.studentType||'', grade:s.grade||'', term:s.term||'' })),
     demo:v.document.demo }
-  formMode.value = 'edit'; editingVersionId.value = v.versionId; formDialog.value?.showModal()
+  formMode.value = 'edit'; editingVersionId.value = v.versionId; formError.value = ''; formDialog.value?.showModal()
 }
 function addFact() { form.value.facts.push({ topic:'', text:'' }) }
 function removeFact(i: number) { form.value.facts.splice(i, 1) }
 function addScope() { form.value.scopes.push({ campus:'', college:'', studentType:'', grade:'', term:'' }) }
 function removeScope(i: number) { form.value.scopes.splice(i, 1) }
 
-async function submitForm() {
-  if (!form.value.title.trim() || !form.value.publisher.trim()) { toast('请填写标题与原发布部门'); return }
-  if (formMode.value === 'create') {
-    await api<Version>('/documents', form.value)
-    toast('已创建草稿')
-  } else {
-    await api<Version>(`/versions/${editingVersionId.value}`, { lockRev: currentLockRev(), draft: form.value }, 'PUT')
-    toast('草稿已保存')
+function validateForm(): string {
+  if (!form.value.title.trim()) return '请填写资料标题'
+  if (!form.value.publisher.trim()) return '请填写原发布部门'
+  const url = (form.value.sourceUrl || '').trim()
+  if (url && !/^https?:\/\/[^\s]+$/.test(url)) return '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
+  for (let i = 0; i < form.value.facts.length; i++) {
+    const f = form.value.facts[i]
+    if (!f.topic.trim()) return `关键条目 ${i + 1} 缺少主题`
+    if (!f.text.trim()) return `关键条目 ${i + 1} 缺少条目文本`
   }
-  formDialog.value?.close(); await load()
-  if (detail.value) await openDetail(detail.value)
+  return ''
+}
+
+async function submitForm() {
+  formError.value = ''
+  const err = validateForm()
+  if (err) { formError.value = err; return }
+  try {
+    if (formMode.value === 'create') {
+      await api<Version>('/documents', form.value)
+    } else {
+      await api<Version>(`/versions/${editingVersionId.value}`, { lockRev: currentLockRev(), draft: form.value }, 'PUT')
+    }
+    formDialog.value?.close()
+    await load()
+    if (detail.value) await openDetail(detail.value)
+    toast(formMode.value === 'create' ? '已创建草稿' : '草稿已保存')
+  } catch (e) {
+    formError.value = (e as Error).message || '保存失败，请重试'
+  }
 }
 function currentLockRev(): number {
   return versions.value.find(v => v.versionId === editingVersionId.value)?.lockRev ?? detail.value?.lockRev ?? 0
@@ -208,24 +236,26 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 
 <dialog ref="formDialog"><form v-if="form" @submit.prevent="submitForm">
 <h2>{{ formMode==='create' ? '新增资料' : '编辑草稿' }}</h2>
-<label>标题<input v-model="form.title" required maxlength="200"></label>
-<label>原发布部门<input v-model="form.publisher" required maxlength="120"></label>
+<p class="form-hint">带 <span class="req">*</span> 的字段为必填项</p>
+<p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+<label>标题<span class="req">*</span><input v-model="form.title" required maxlength="200"></label>
+<label>原发布部门<span class="req">*</span><input v-model="form.publisher" required maxlength="120"></label>
 <div class="row">
-<label>所属部门<select v-model="form.departmentId"><option value="1">教务处</option><option value="2">图书馆</option></select></label>
-<label>资料分类<select v-model="form.categoryId"><option value="1">教务资料</option><option value="2">图书馆服务</option></select></label>
+<label>所属部门<span class="req">*</span><select v-model="form.departmentId"><option value="1">教务处</option><option value="2">图书馆</option></select></label>
+<label>资料分类<span class="req">*</span><select v-model="form.categoryId"><option value="1">教务资料</option><option value="2">图书馆服务</option></select></label>
 </div>
+<small>当前版本仅支持教务处与图书馆两个部门及其对应资料分类，跨部门操作将被拒绝。</small>
 <label>原文链接<input v-model="form.sourceUrl" placeholder="https://… 或附件编号"></label>
 <label>摘要<textarea v-model="form.summary" maxlength="500"></textarea></label>
 <label class="row"><input type="checkbox" v-model="form.demo"> 课程演示资料（学生端显示演示标识）</label>
 
-<h3>关键条目（topic 用于检索匹配）</h3>
+<h3>关键条目</h3>
 <div v-for="(f,i) in form.facts" :key="i" class="cite">
-  <div class="row"><label>主题<input v-model="f.topic" list="topic-list" placeholder="如 winter / phone / award"></label><button type="button" class="red" @click="removeFact(i)">删除</button></div>
-  <label>条目文本<textarea v-model="f.text" required></textarea></label>
+  <div class="row"><label>主题<span class="req">*</span><select v-model="f.topic"><option value="" disabled>请选择主题</option><option v-for="t in topicOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></label><button type="button" class="red" @click="removeFact(i)">删除</button></div>
+  <label>条目文本<span class="req">*</span><textarea v-model="f.text" required></textarea></label>
   <label>原文位置<input v-model="f.locator" placeholder="如 校历右下方"></label>
 </div>
 <button type="button" @click="addFact">＋ 添加入口</button>
-<datalist id="topic-list"><option v-for="t in topics" :key="t" :value="t">{{ t }}</option></datalist>
 
 <h3>适用范围</h3>
 <div v-for="(s,i) in form.scopes" :key="i" class="cite">
@@ -251,3 +281,9 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 <div class="row"><button class="primary">{{ checkMode==='disable' ? '确认停用' : '确认登记' }}</button><button type="button" @click="checkDialog?.close()">关闭</button></div>
 </form></dialog>
 </template>
+
+<style scoped>
+.req { color: #d9534f; }
+.form-hint { color: #666; font-size: 13px; }
+.form-error { color: #b3261e; background: #fdecea; padding: 8px 10px; border-radius: 6px; }
+</style>
