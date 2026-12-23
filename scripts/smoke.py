@@ -92,19 +92,19 @@ def verify(base,restart):
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':False},400)
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':True})
     check(api('versions/'+vid,dep)['state']=='PUBLISHED','create, verify and publish draft')
-    def submit(t):return api('feedback',a,{'answerId':t['answerId'],'type':'没解决问题'})
+    def submit(t):return api('feedback',a,{'answerId':t['answerId'],'type':'UNRESOLVED'})
     ft=submit(ans)
-    check(ft['status']=='待处理' and api('feedback/work',dep)[0]['id']==ft['id'] and
+    check(ft['state']=='ASSIGNED' and api('feedback/work',dep)[0]['feedbackId']==ft['feedbackId'] and
           not api('feedback/work',lib),'automatic assignment')
     ft2=submit(api('questions',a,{'text':'借阅期限'}))
-    check(ft2['status']=='待分派' and api('feedback/unassigned',coord)[0]['id']==ft2['id'],'assignment queue')
-    ref='feedback/'+ft2['id']
-    api(ref+'/assign',coord,{'value':'2'})
-    api(ref+'/start',dep,{'value':''},403)
-    api(ref+'/start',lib,{'value':''})
-    api(ref+'/resolve',lib,{'value':'暂无法核实'})
-    api(ref+'/resolve',lib,{'value':'重复处理'},409)
-    check(api('feedback/mine',a)[-1]['status']=='已处理' and not api('feedback/mine',b),'manual assignment, resolution and replay protection')
+    check(ft2['state']=='UNASSIGNED' and api('feedback/unassigned',coord)[0]['feedbackId']==ft2['feedbackId'],'assignment queue')
+    ref='feedback/'+ft2['feedbackId']
+    api(ref+'/assign',coord,{'departmentId':'2','lockRev':0})
+    api(ref+'/start',dep,{'lockRev':1},403)
+    api(ref+'/start',lib,{'lockRev':1})
+    api(ref+'/resolve',lib,{'lockRev':2,'conclusion':'UNVERIFIED','explanation':'暂无法核实'})
+    api(ref+'/resolve',lib,{'lockRev':3,'conclusion':'UNVERIFIED','explanation':'重复处理'},409)
+    check(api('feedback/mine',a)[0]['state']=='RESOLVED' and not api('feedback/mine',b),'manual assignment, resolution and replay protection')
     uri='sessions/'+q['sessionId']
     api(uri,b,status=404,method='DELETE')
     api(uri,a,status=204,method='DELETE')
