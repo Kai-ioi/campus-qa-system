@@ -48,6 +48,11 @@ class SecurityConfig {
                 .requestMatchers("/api/v1/feedback/unassigned","/api/v1/feedback/*/assign").hasRole("COORDINATOR")
                 .requestMatchers("/api/v1/system/**").hasRole("ADMIN").anyRequest().denyAll())
             .exceptionHandling(e->e.authenticationEntryPoint((q,s,x)->Errors.send(mapper,q,s,401))
-                .accessDeniedHandler((q,s,x)->Errors.send(mapper,q,s,403))).build();
+                .accessDeniedHandler((q,s,x)->{
+                    var a=SecurityContextHolder.getContext().getAuthentication();
+                    if(a!=null && a.getPrincipal() instanceof Accounts.Identity id)
+                        accounts.audit(id,"ACCESS_DENIED",Accounts.DENIED,String.valueOf(q.getAttribute("trace")));
+                    Errors.send(mapper,q,s,403);
+                })).build();
     }
 }
