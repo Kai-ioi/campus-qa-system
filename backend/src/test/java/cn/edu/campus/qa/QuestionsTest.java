@@ -61,6 +61,45 @@ class QuestionsTest {
         send(token("academic01"),"","denied",ask,403);
     }
 
+    @Test void supplementRestoresWinterPriorAcrossTurns() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","w1q",Map.of("text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","w2q",Map.of("sessionId",sid,"text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        assertNotEquals(q1.path("questionId").asText(),q2.path("questionId").asText());
+        var ans=send(a,"/"+q2.path("questionId").asText()+"/supplements","w1s",Map.of("text","2026—2027 学年"),200);
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("DOC-13",ans.at("/citations/0/documentId").asText());
+        assertEquals(sid,ans.path("sessionId").asText());
+    }
+
+    @Test void supplementRestoresBuildingZoneAcrossTurns() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","b1q",Map.of("text","1号教学楼在哪"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        assertEquals("zone",q1.at("/requiredConditions/0").asText());
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","b2q",Map.of("sessionId",sid,"text","1号教学楼在哪"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        var ans=send(a,"/"+q2.path("questionId").asText()+"/supplements","b1s",Map.of("text","东区"),200);
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("AC04-EAST",ans.at("/citations/0/documentId").asText());
+    }
+
+    @Test void supplementDifferentTopicCreatesNewQuestion() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","d1q",Map.of("text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q1.path("kind").asText());
+        String sid=q1.path("sessionId").asText();
+        var ans=send(a,"/"+q1.path("questionId").asText()+"/supplements","d1s",Map.of("text","图书馆的基本介绍"),200);
+        assertNotEquals(q1.path("questionId").asText(),ans.path("questionId").asText());
+        assertEquals(sid,ans.path("sessionId").asText());
+        assertEquals("ANSWER",ans.path("kind").asText());
+        assertEquals("DOC-03",ans.at("/citations/0/documentId").asText());
+    }
+
     @Test void ambiguousBuildingRequiresEvidence(){
         var first=Intent.parse("1号教学楼在哪",null);
         assertEquals(List.of("zone"),service.decide(first).missing());
