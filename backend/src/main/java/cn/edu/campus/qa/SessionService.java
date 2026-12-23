@@ -174,7 +174,7 @@ public class SessionService {
 
         Object first = firstStage(userId, operation, requestId, digest, () -> {
             Question q = loadQuestionForAction(userId, targetId, "FAILED");
-            Intent prior = restorePrior(q.id());
+            Intent prior = restorePrior(q.sessionId());
             return new Pending(userId, q.id(), q.sessionId(), prior, operation, requestId, digest);
         });
         if (first instanceof Answer a) return a;

@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,6 +21,7 @@ class QuestionsTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired DecisionService service;
+    @Autowired JdbcTemplate jdbc;
     private String token(String name) throws Exception{
         var r=mvc.perform(post("/api/v1/auth/login").contentType("application/json")
             .content(mapper.writeValueAsBytes(Map.of("username",name,"password","CampusDemo26!"))))
@@ -98,6 +100,22 @@ class QuestionsTest {
         assertEquals(sid,ans.path("sessionId").asText());
         assertEquals("ANSWER",ans.path("kind").asText());
         assertEquals("DOC-03",ans.at("/citations/0/documentId").asText());
+    }
+
+    @Test void retryRestoresPriorWhenQuestionIdDiffers() throws Exception{
+        String a=token("student01");
+        var q1=send(a,"","r1q",Map.of("text","什么时候放寒假"),200);
+        String sid=q1.path("sessionId").asText();
+        var q2=send(a,"","r2q",Map.of("sessionId",sid,"text","什么时候放寒假"),200);
+        assertEquals("CLARIFY",q2.path("kind").asText());
+        assertNotEquals(q1.path("questionId").asLong(),q2.path("questionId").asLong());
+        var sup=send(a,"/"+q2.path("questionId").asText()+"/supplements","r2s",Map.of("text","2026—2027 学年"),200);
+        assertEquals("ANSWER",sup.path("kind").asText());
+        // 人为把最新答复标记为 FAILED，构造失败重试场景，验证 retry 能按会话恢复上一轮意图。
+        jdbc.update("update qa_answer set kind='FAILED' where id=?",sup.path("answerId").asLong());
+        var retried=send(a,"/"+q2.path("questionId").asText()+"/retry","r2r",Map.of(),200);
+        assertEquals("ANSWER",retried.path("kind").asText());
+        assertEquals("DOC-13",retried.at("/citations/0/documentId").asText());
     }
 
     @Test void ambiguousBuildingRequiresEvidence(){
