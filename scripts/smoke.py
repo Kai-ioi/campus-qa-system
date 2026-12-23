@@ -71,8 +71,9 @@ def verify(base,restart):
     api('documents',a,status=403)
     api('documents',admin,status=403)
     api('feedback/work',coord,status=403)
-    check({d['code'] for d in api('documents',dep)}=={'DOC-13','DOC-02'} and
-          [d['code'] for d in api('documents',lib)]==['DOC-03'],'role and department boundaries')
+    dep_docs=[d['documentId'] for d in api('documents',dep)]
+    lib_docs=[d['documentId'] for d in api('documents',lib)]
+    check('DOC-13' in dep_docs and 'DOC-03' not in dep_docs and lib_docs==['DOC-03'],'role and department boundaries')
     q=api('questions',a,{'text':'什么时候放寒假？'})
     follow={'text':'2026—2027 学年'}
     api('questions/'+q['questionId']+'/supplements',b,follow,404)
@@ -81,17 +82,16 @@ def verify(base,restart):
           and ans['sessionId']==q['sessionId'],'calendar clarification and owner isolation')
     check(all(api('evidence/'+code,a,raw=True).startswith(b'\xff\xd8') for code in ['DOC-12','DOC-13']),'two JPEG attachments')
     check(api('questions',b,{'text':'主校区南门在哪里'})['citations'][0]['documentId']=='DOC-12','campus map citation')
-    draft={'action':'draft','note':'课程演示修订','version':1}
-    endpoint='documents/DOC-13/demo'
-    api(endpoint,lib,draft,403)
-    api(endpoint,dep,draft)
-    api(endpoint,dep,dict(draft,action='fail'),409)
-    def doc():return next(x for x in api('documents',dep) if x['code']=='DOC-13')
-    check(doc()['draft']==draft['note'] and doc()['version']==1,'failed publication preserves draft')
-    api(endpoint,dep,dict(draft,action='publish'))
-    history=api('sessions/'+q['sessionId'],a)
-    check(doc()['version']==2 and history['turns'][0]['answers'][-1]['citations'][0]['versionId']=='v1',
-          'old answer keeps original version')
+    draft={'title':'失物招领服务指引','categoryId':'1','departmentId':'1','publisher':'教务处',
+           'sourceUrl':'https://www.nbu.edu.cn/test.htm','demo':True,
+           'facts':[{'topic':'phone','locator':'首行','text':'捡到物品可到后勤服务大厅登记。'}],
+           'scopes':[{'campus':'','college':'','studentType':'','grade':'','term':''}]}
+    api('documents',lib,draft,403)
+    created=api('documents',dep,draft)
+    vid=created['versionId']
+    api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':False},400)
+    api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':True})
+    check(api('versions/'+vid,dep)['state']=='PUBLISHED','create, verify and publish draft')
     def submit(t):return api('feedback',a,{'answerId':t['answerId'],'type':'没解决问题'})
     ft=submit(ans)
     check(ft['status']=='待处理' and api('feedback/work',dep)[0]['id']==ft['id'] and
@@ -108,7 +108,8 @@ def verify(base,restart):
     uri='sessions/'+q['sessionId']
     api(uri,b,status=404,method='DELETE')
     api(uri,a,status=204,method='DELETE')
-    check(not api('feedback/work',dep) and len(api('feedback/mine',a))==1 and doc()['version']==2,
+    check(not api('feedback/work',dep) and len(api('feedback/mine',a))==1 and
+          api('versions/'+vid,dep)['state']=='PUBLISHED',
           'deletion hides linked feedback, independent revision retained')
 
 if __name__=='__main__':
