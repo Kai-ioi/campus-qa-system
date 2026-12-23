@@ -56,7 +56,7 @@ def verify(base,restart):
     if restart:
         info=api('system/status',login('admin01'))
         check(info['users']==7 and info['events']>7 and info['grants']==6,'H2 restart, accounts and audit')
-        check(not api('questions/demo',login('student01')),'volatile demo state reset')
+        check(len(api('sessions',login('student01')))==1,'session persistence across restart')
         return
     index=api('/',raw=True).decode()
     assets=re.findall(r'["\'](/assets/[^"\']+)["\']',index)
@@ -74,15 +74,14 @@ def verify(base,restart):
     dep_docs=[d['documentId'] for d in api('documents',dep)]
     lib_docs=[d['documentId'] for d in api('documents',lib)]
     check('DOC-13' in dep_docs and 'DOC-03' not in dep_docs and lib_docs==['DOC-03'],'role and department boundaries')
-    ask='questions/demo'
-    q=api(ask,a,{'text':'什么时候放寒假？'})
-    follow={'text':'2026—2027 学年','parentId':q['id'],'sessionId':q['sessionId']}
-    api(ask,b,follow,404)
-    ans=api(ask,a,follow)
-    check(q['kind']=='CLARIFY' and ans['code']=='DOC-13' and '1 月 18 日' in ans['message']
+    q=api('questions',a,{'text':'什么时候放寒假？'})
+    follow={'text':'2026—2027 学年'}
+    api('questions/'+q['questionId']+'/supplements',b,follow,404)
+    ans=api('questions/'+q['questionId']+'/supplements',a,follow)
+    check(q['kind']=='CLARIFY' and ans['citations'][0]['documentId']=='DOC-13' and '1 月 18 日' in ans['message']
           and ans['sessionId']==q['sessionId'],'calendar clarification and owner isolation')
     check(all(api('evidence/'+code,a,raw=True).startswith(b'\xff\xd8') for code in ['DOC-12','DOC-13']),'two JPEG attachments')
-    check(api(ask,b,{'text':'主校区南门在哪里'})['code']=='DOC-12','campus map citation')
+    check(api('questions',b,{'text':'主校区南门在哪里'})['citations'][0]['documentId']=='DOC-12','campus map citation')
     draft={'title':'失物招领服务指引','categoryId':'1','departmentId':'1','publisher':'教务处',
            'sourceUrl':'https://www.nbu.edu.cn/test.htm','demo':True,
            'facts':[{'topic':'phone','locator':'首行','text':'捡到物品可到后勤服务大厅登记。'}],
@@ -93,11 +92,11 @@ def verify(base,restart):
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':False},400)
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':True})
     check(api('versions/'+vid,dep)['state']=='PUBLISHED','create, verify and publish draft')
-    def submit(t):return api('feedback',a,{'answerId':t['id'],'type':'没解决问题'})
+    def submit(t):return api('feedback',a,{'answerId':t['answerId'],'type':'没解决问题'})
     ft=submit(ans)
     check(ft['status']=='待处理' and api('feedback/work',dep)[0]['id']==ft['id'] and
           not api('feedback/work',lib),'automatic assignment')
-    ft2=submit(api(ask,a,{'text':'借阅期限'}))
+    ft2=submit(api('questions',a,{'text':'借阅期限'}))
     check(ft2['status']=='待分派' and api('feedback/unassigned',coord)[0]['id']==ft2['id'],'assignment queue')
     ref='feedback/'+ft2['id']
     api(ref+'/assign',coord,{'value':'2'})
@@ -106,9 +105,9 @@ def verify(base,restart):
     api(ref+'/resolve',lib,{'value':'暂无法核实'})
     api(ref+'/resolve',lib,{'value':'重复处理'},409)
     check(api('feedback/mine',a)[-1]['status']=='已处理' and not api('feedback/mine',b),'manual assignment, resolution and replay protection')
-    uri=ask+'/'+q['sessionId']
+    uri='sessions/'+q['sessionId']
     api(uri,b,status=404,method='DELETE')
-    api(uri,a,method='DELETE')
+    api(uri,a,status=204,method='DELETE')
     check(not api('feedback/work',dep) and len(api('feedback/mine',a))==1 and
           api('versions/'+vid,dep)['state']=='PUBLISHED',
           'deletion hides linked feedback, independent revision retained')
