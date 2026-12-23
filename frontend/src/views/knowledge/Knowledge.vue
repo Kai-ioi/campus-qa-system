@@ -234,7 +234,7 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 </div>
 </template>
 
-<dialog ref="formDialog"><form v-if="form" @submit.prevent="submitForm">
+<dialog ref="formDialog"><form v-if="form" @submit.prevent="submitForm" novalidate>
 <h2>{{ formMode==='create' ? '新增资料' : '编辑草稿' }}</h2>
 <p class="form-hint">带 <span class="req">*</span> 的字段为必填项</p>
 <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>

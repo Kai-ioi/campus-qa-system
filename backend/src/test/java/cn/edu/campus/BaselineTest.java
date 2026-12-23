@@ -64,6 +64,25 @@ class BaselineTest {
         db.update("update sys_user set enabled=false where login_name='academic01'");
         mvc.perform(get("/api/v1/auth/me").header("Authorization",auth)).andExpect(status().isUnauthorized());
     }
+    @Test void draftValidationMessages() throws Exception{
+        String auth=token("academic01");
+        // 原文链接格式错误：服务端返回具体中文提示
+        String badUrl="{\"title\":\"标题\",\"categoryId\":\"1\",\"departmentId\":\"1\","
+            + "\"publisher\":\"教务处\",\"sourceUrl\":\"not-a-url\",\"facts\":[],\"scopes\":[],\"demo\":false}";
+        mvc.perform(post("/api/v1/documents").header("Authorization",auth).header("X-Request-Id","d1")
+            .contentType("application/json").content(badUrl))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址"));
+        // 条目文本为空：服务端返回具体中文提示
+        String emptyText="{\"title\":\"标题\",\"categoryId\":\"1\",\"departmentId\":\"1\","
+            + "\"publisher\":\"教务处\",\"sourceUrl\":\"https://www.nbu.edu.cn/a\","
+            + "\"facts\":[{\"topic\":\"phone\",\"text\":\"\",\"conditions\":{}}],\"scopes\":[],\"demo\":false}";
+        mvc.perform(post("/api/v1/documents").header("Authorization",auth).header("X-Request-Id","d2")
+            .contentType("application/json").content(emptyText))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("关键条目缺少条目文本"));
+    }
+
     @Test void isolation() throws Exception{
         String student=token("student01");
         mvc.perform(get("/api/v1/documents").header("Authorization",student)).andExpect(status().isForbidden());
