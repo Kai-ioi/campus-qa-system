@@ -42,7 +42,7 @@ class SecurityConfig {
             .authorizeHttpRequests(a->a
                 .requestMatchers("/","/index.html","/assets/**","/api/v1/auth/login","/api/v1/health","/error").permitAll()
                 .requestMatchers("/api/v1/auth/me","/api/v1/evidence/**").authenticated()
-                .requestMatchers("/api/v1/documents/**").hasRole("MAINTAINER")
+                .requestMatchers("/api/v1/documents/**","/api/v1/versions/**").hasRole("MAINTAINER")
                 .requestMatchers("/api/v1/questions/**","/api/v1/recommendations","/api/v1/feedback/mine","/api/v1/feedback").hasRole("STUDENT")
                 .requestMatchers("/api/v1/feedback/work","/api/v1/feedback/*/start","/api/v1/feedback/*/resolve").hasRole("MAINTAINER")
                 .requestMatchers("/api/v1/feedback/unassigned","/api/v1/feedback/*/assign").hasRole("COORDINATOR")
