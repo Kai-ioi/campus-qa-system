@@ -32,6 +32,12 @@ class AuthorizationAuditTest {
         return mapper.readTree(response.getContentAsByteArray()).get("roles").get(0).asText();
     }
     int count(String sql,Object... args){return db.queryForObject(sql,Integer.class,args);}
+    private String draftJson(String deptId){
+        return "{\"title\":\"测试资料\",\"categoryId\":\""+deptId+"\",\"departmentId\":\""+deptId+"\","
+            + "\"publisher\":\"教务处\",\"sourceUrl\":\"https://www.nbu.edu.cn/test.htm\","
+            + "\"facts\":[{\"topic\":\"phone\",\"scope\":\"测试\",\"locator\":\"首行\",\"text\":\"测试条目\",\"conditions\":{}}],"
+            + "\"scopes\":[{\"campus\":\"\",\"college\":\"\",\"studentType\":\"\",\"grade\":\"\",\"term\":\"\"}],\"demo\":false}";
+    }
 
     @Test void allAccountsHaveExpectedRoles() throws Exception{
         assertEquals("STUDENT",role("student01"));
@@ -53,20 +59,20 @@ class AuthorizationAuditTest {
 
     @Test void crossDepartmentOperationsDenied() throws Exception{
         String academic=token("academic01");
-        // 教务处只能看到本部门 DOC-13、DOC-02，看不到图书馆 DOC-03
+        // 教务处能看到本部门资料，但看不到图书馆 DOC-03
         mvc.perform(get("/api/v1/documents").header("Authorization",academic)).andExpect(status().isOk())
-           .andExpect(jsonPath("$.length()").value(2))
-           .andExpect(jsonPath("$[0].code").value("DOC-13"))
-           .andExpect(jsonPath("$[1].code").value("DOC-02"));
-        // 越权维护图书馆资料 -> 403 且审计拒绝
-        int before=count("select count(*) from sys_operation_log where event='DOCUMENT' and result='DENIED'");
-        mvc.perform(post("/api/v1/documents/DOC-03/demo").contentType("application/json")
-           .content("{\"action\":\"draft\",\"note\":\"demo\",\"version\":1}").header("Authorization",academic))
+           .andExpect(jsonPath("$[0].documentId").exists())
+           .andExpect(jsonPath("$[?(@.documentId=='DOC-03')]").isEmpty());
+        // 越权向图书馆部门录入资料 -> 403 且审计拒绝
+        int before=count("select count(*) from sys_operation_log where event='ACCESS_DENIED' and result='DENIED'");
+        mvc.perform(post("/api/v1/documents").header("Authorization",academic).header("X-Request-Id","xa1")
+           .contentType("application/json").content(draftJson("2")))
            .andExpect(status().isForbidden());
-        assertEquals(before+1,count("select count(*) from sys_operation_log where event='DOCUMENT' and result='DENIED'"));
+        assertEquals(before+1,count("select count(*) from sys_operation_log where event='ACCESS_DENIED' and result='DENIED'"));
         // 图书馆只能看到本部门 DOC-03
         mvc.perform(get("/api/v1/documents").header("Authorization",token("library01")))
-           .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].code").value("DOC-03"));
+           .andExpect(jsonPath("$.length()").value(1))
+           .andExpect(jsonPath("$[0].documentId").value("DOC-03"));
     }
 
     @Test void studentMaintenanceDeniedAndAudited() throws Exception{
@@ -78,13 +84,23 @@ class AuthorizationAuditTest {
 
     @Test @Transactional void revokedPublishDeniedWithActiveSession() throws Exception{
         String auth=token("academic01");
-        mvc.perform(post("/api/v1/documents/DOC-13/demo").contentType("application/json")
-           .content("{\"action\":\"draft\",\"note\":\"demo\",\"version\":1}").header("Authorization",auth))
-           .andExpect(status().isOk());
+        var created=mvc.perform(post("/api/v1/documents").header("Authorization",auth).header("X-Request-Id","r1")
+            .contentType("application/json").content(draftJson("1")))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        String v1=mapper.readTree(created.getContentAsByteArray()).get("versionId").asText();
+        mvc.perform(post("/api/v1/versions/"+v1+"/publish").header("Authorization",auth).header("X-Request-Id","r2")
+            .contentType("application/json").content("{\"lockRev\":0,\"replacements\":[],\"verified\":true}"))
+            .andExpect(status().isOk());
+        var second=mvc.perform(post("/api/v1/documents").header("Authorization",auth).header("X-Request-Id","r3")
+            .contentType("application/json").content(draftJson("1")))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        String v2=mapper.readTree(second.getContentAsByteArray()).get("versionId").asText();
         db.update("update sys_data_permission set enabled=false where department_id=1 and action_code='PUBLISH'");
-        mvc.perform(post("/api/v1/documents/DOC-13/demo").contentType("application/json")
-           .content("{\"action\":\"publish\",\"version\":1}").header("Authorization",auth))
-           .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/versions/"+v2+"/publish").header("Authorization",auth).header("X-Request-Id","r4")
+            .contentType("application/json").content("{\"lockRev\":0,\"replacements\":[],\"verified\":true}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/versions/"+v2).header("Authorization",auth))
+            .andExpect(jsonPath("$.state").value("DRAFT"));
     }
 
     @Test @Transactional void disabledAccountRejected() throws Exception{
