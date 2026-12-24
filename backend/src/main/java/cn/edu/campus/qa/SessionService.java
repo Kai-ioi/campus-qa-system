@@ -86,7 +86,9 @@ public class SessionService {
         requireText(text);
         long userId = parseId(u.userId());
         String operation = "ask";
-        String digest = digest(text, Objects.toString(sessionId, ""), Objects.toString(recommendationId, ""));
+        // 推荐入口与自由输入走相同校验：仅已复核启用的推荐纳入幂等来源，其余（含待复核/停用/失效）按普通问题处理。
+        String source = recommendationService.isVerified(recommendationId) ? recommendationId : "";
+        String digest = digest(text, Objects.toString(sessionId, ""), source);
 
         Object first = firstStage(userId, operation, requestId, digest, () -> {
             long sid = resolveSession(userId, sessionId);
