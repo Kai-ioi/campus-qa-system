@@ -42,9 +42,12 @@ public class SessionService {
     private final DecisionService engine;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final RecommendationService recommendationService;
 
-    public SessionService(JdbcTemplate db, DecisionService engine, ObjectMapper json, TransactionTemplate tx) {
+    public SessionService(JdbcTemplate db, DecisionService engine, ObjectMapper json, TransactionTemplate tx,
+                          RecommendationService recommendationService) {
         this.db = db; this.engine = engine; this.json = json; this.tx = tx;
+        this.recommendationService = recommendationService;
     }
 
     // ---- 对外 DTO（对齐 docs/design/openapi.json） ----
@@ -239,11 +242,7 @@ public class SessionService {
     // ================= 推荐问题 =================
 
     public List<Suggestion> recommendations() {
-        return List.of(
-                new Suggestion("REC-1", "什么时候放寒假？"),
-                new Suggestion("REC-2", "主校区南门在哪里？"),
-                new Suggestion("REC-3", "图书馆的书可以借多久？"),
-                new Suggestion("REC-4", "我的成绩出来了吗？"));
+        return recommendationService.verified();
     }
 
     // ================= 到期清理（T15） =================
