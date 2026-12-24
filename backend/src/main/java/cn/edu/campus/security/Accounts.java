@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class Accounts implements ApplicationRunner {
+    public static final String OK="OK", DENIED="DENIED", FAIL="FAIL";
     public record Identity(String userId,String username,List<String> roles,List<String> departmentIds,boolean demo) {}
     private final JdbcTemplate db;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
