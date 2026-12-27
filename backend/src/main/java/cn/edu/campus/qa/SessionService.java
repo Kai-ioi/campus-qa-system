@@ -42,9 +42,12 @@ public class SessionService {
     private final DecisionService engine;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final RecommendationService recommendationService;
 
-    public SessionService(JdbcTemplate db, DecisionService engine, ObjectMapper json, TransactionTemplate tx) {
+    public SessionService(JdbcTemplate db, DecisionService engine, ObjectMapper json, TransactionTemplate tx,
+                          RecommendationService recommendationService) {
         this.db = db; this.engine = engine; this.json = json; this.tx = tx;
+        this.recommendationService = recommendationService;
     }
 
     // ---- 对外 DTO（对齐 docs/design/openapi.json） ----
@@ -83,7 +86,9 @@ public class SessionService {
         requireText(text);
         long userId = parseId(u.userId());
         String operation = "ask";
-        String digest = digest(text, Objects.toString(sessionId, ""), Objects.toString(recommendationId, ""));
+        // 推荐入口与自由输入走相同校验：仅已复核启用的推荐纳入幂等来源，其余（含待复核/停用/失效）按普通问题处理。
+        String source = recommendationService.isVerified(recommendationId) ? recommendationId : "";
+        String digest = digest(text, Objects.toString(sessionId, ""), source);
 
         Object first = firstStage(userId, operation, requestId, digest, () -> {
             long sid = resolveSession(userId, sessionId);
@@ -239,11 +244,7 @@ public class SessionService {
     // ================= 推荐问题 =================
 
     public List<Suggestion> recommendations() {
-        return List.of(
-                new Suggestion("REC-1", "什么时候放寒假？"),
-                new Suggestion("REC-2", "主校区南门在哪里？"),
-                new Suggestion("REC-3", "图书馆的书可以借多久？"),
-                new Suggestion("REC-4", "我的成绩出来了吗？"));
+        return recommendationService.verified();
     }
 
     // ================= 到期清理（T15） =================
