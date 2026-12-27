@@ -22,6 +22,23 @@ const topicOptions = [
   { value:'award', label:'奖助学金' }, { value:'plan', label:'开课计划' },
   { value:'registration', label:'注册安排' }, { value:'card', label:'学生证补办' }
 ]
+function topicName(topic: string): string {
+  return topicOptions.find(t => t.value === topic)?.label ?? topic
+}
+const campusOptions = ['东校区','西校区','北校区']
+const gradeOptions = ['2021级','2022级','2023级','2024级','2025级','2026级']
+const termOptions = [
+  '2021—2022学年第一学期','2021—2022学年第二学期',
+  '2022—2023学年第一学期','2022—2023学年第二学期',
+  '2023—2024学年第一学期','2023—2024学年第二学期',
+  '2024—2025学年第一学期','2024—2025学年第二学期',
+  '2025—2026学年第一学期','2025—2026学年第二学期',
+  '2026—2027学年第一学期','2026—2027学年第二学期'
+]
+function scopeOptions(base: string[], value?: string): string[] {
+  const v = (value || '').trim()
+  return v && !base.includes(v) ? [...base, v] : base
+}
 
 const route = useRoute()
 const list = ref<Version[]>([])
@@ -37,7 +54,9 @@ const detailLoading = ref(false)
 const form = ref<Draft>(emptyDraft())
 const formMode = ref<'create'|'edit'>('create')
 const editingVersionId = ref('')
+const editingLockRev = ref(0)
 const formError = ref('')
+const fieldErrors = ref<Record<string,string>>({})
 const formDialog = ref<HTMLDialogElement>()
 
 const publishDialog = ref<HTMLDialogElement>()
@@ -73,7 +92,7 @@ async function openDetail(v: Version) {
 }
 function back() { detail.value = undefined }
 
-function openCreate() { form.value = emptyDraft(); formMode.value = 'create'; editingVersionId.value = ''; formError.value = ''; formDialog.value?.showModal() }
+function openCreate() { form.value = emptyDraft(); formMode.value = 'create'; editingVersionId.value = ''; editingLockRev.value = 0; formError.value = ''; fieldErrors.value = {}; formDialog.value?.showModal() }
 function openEdit(v: Version) {
   form.value = { title:v.document.title, categoryId:v.document.categoryId, departmentId:v.document.departmentId,
     publisher:v.document.publisher, summary:v.document.summary||'', sourceUrl:v.document.sourceUrl||'',
@@ -81,55 +100,64 @@ function openEdit(v: Version) {
     facts:(v.document.facts||[]).map(f => ({ topic:f.topic, scope:f.scope||'', locator:f.locator||'', text:f.text })),
     scopes:(v.document.scopes||[]).map(s => ({ campus:s.campus||'', college:s.college||'', studentType:s.studentType||'', grade:s.grade||'', term:s.term||'' })),
     demo:v.document.demo }
-  formMode.value = 'edit'; editingVersionId.value = v.versionId; formError.value = ''; formDialog.value?.showModal()
+  formMode.value = 'edit'; editingVersionId.value = v.versionId; editingLockRev.value = v.lockRev; formError.value = ''; fieldErrors.value = {}; formDialog.value?.showModal()
 }
 function addFact() { form.value.facts.push({ topic:'', text:'' }) }
 function removeFact(i: number) { form.value.facts.splice(i, 1) }
 function addScope() { form.value.scopes.push({ campus:'', college:'', studentType:'', grade:'', term:'' }) }
 function removeScope(i: number) { form.value.scopes.splice(i, 1) }
 
-function validateForm(): string {
-  if (!form.value.title.trim()) return '请填写资料标题'
-  if (!form.value.publisher.trim()) return '请填写原发布部门'
-  const url = (form.value.sourceUrl || '').trim()
-  if (url && !/^https?:\/\/[^\s]+$/.test(url)) return '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
-  for (let i = 0; i < form.value.facts.length; i++) {
-    const f = form.value.facts[i]
-    if (!f.topic.trim()) return `关键条目 ${i + 1} 缺少主题`
-    if (!f.text.trim()) return `关键条目 ${i + 1} 缺少条目文本`
+function validateForm(): boolean {
+  fieldErrors.value = {}
+  const f = form.value
+  if (!f.title.trim()) fieldErrors.value['field-title'] = '请填写资料标题'
+  if (!f.publisher.trim()) fieldErrors.value['field-publisher'] = '请填写原发布部门'
+  const url = (f.sourceUrl || '').trim()
+  if (url && !/^https?:\/\/[^\s]+$/.test(url)) fieldErrors.value['field-sourceUrl'] = '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
+  for (let i = 0; i < f.facts.length; i++) {
+    const fact = f.facts[i]
+    if (!fact.topic.trim()) fieldErrors.value[`fact-${i}-topic`] = `关键条目 ${i + 1} 缺少主题`
+    if (!fact.text.trim()) fieldErrors.value[`fact-${i}-text`] = `关键条目 ${i + 1} 缺少条目文本`
   }
-  return ''
+  return Object.keys(fieldErrors.value).length === 0
+}
+function focusFirstError() {
+  const id = Object.keys(fieldErrors.value)[0]
+  if (!id) return
+  const el = document.getElementById(id)
+  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); (el as HTMLElement).focus() }
 }
 
 async function submitForm() {
   formError.value = ''
-  const err = validateForm()
-  if (err) { formError.value = err; return }
+  if (!validateForm()) { focusFirstError(); return }
   try {
+    let saved: Version
     if (formMode.value === 'create') {
-      await api<Version>('/documents', form.value)
+      saved = await api<Version>('/documents', form.value)
     } else {
-      await api<Version>(`/versions/${editingVersionId.value}`, { lockRev: currentLockRev(), draft: form.value }, 'PUT')
+      saved = await api<Version>(`/versions/${editingVersionId.value}`, { lockRev: editingLockRev.value, draft: form.value }, 'PUT')
     }
     formDialog.value?.close()
     await load()
-    if (detail.value) await openDetail(detail.value)
+    if (detail.value) await openDetail(saved)
     toast(formMode.value === 'create' ? '已创建草稿' : '草稿已保存')
   } catch (e) {
     formError.value = (e as Error).message || '保存失败，请重试'
   }
 }
-function currentLockRev(): number {
-  return versions.value.find(v => v.versionId === editingVersionId.value)?.lockRev ?? detail.value?.lockRev ?? 0
-}
 
 function openPublish(v: Version) { publishTarget.value = v; publishVerified.value = true; publishReplaceAll.value = v.versionNo > 1; publishDialog.value?.showModal() }
 async function submitPublish() {
   const t = publishTarget.value!
-  await api<Version>(`/versions/${t.versionId}/publish`,
-    { lockRev: t.lockRev, replacements: buildReplacements(t), verified: publishVerified.value })
-  toast('已发布'); publishDialog.value?.close(); await load()
-  if (detail.value) await openDetail(detail.value)
+  try {
+    const published = await api<Version>(`/versions/${t.versionId}/publish`,
+      { lockRev: t.lockRev, replacements: buildReplacements(t), verified: publishVerified.value })
+    toast('已发布'); publishDialog.value?.close(); await load()
+    if (detail.value) await openDetail(published)
+  } catch (e) {
+    toast((e as Error).message || '发布失败，请重试')
+  }
 }
 function buildReplacements(target: Version): { oldScopeId: string; newScopeId: string }[] {
   if (!publishReplaceAll.value) return []
@@ -144,17 +172,25 @@ function buildReplacements(target: Version): { oldScopeId: string; newScopeId: s
 
 async function revise(v: Version) {
   if (!confirm('依据当前版本另建一个修订草稿？')) return
-  await api<Version>(`/versions/${v.versionId}/revise`, { lockRev: v.lockRev })
-  toast('已另建修订草稿'); await load()
-  if (detail.value) await openDetail(detail.value)
+  try {
+    const created = await api<Version>(`/versions/${v.versionId}/revise`, { lockRev: v.lockRev })
+    toast('已另建修订草稿'); await load()
+    await openDetail(created)
+  } catch (e) {
+    toast((e as Error).message || '另建修订草稿失败，请重试')
+  }
 }
 function openCheck(v: Version, mode: 'disable'|'pending') { checkTarget.value = v; checkMode.value = mode; checkReason.value = ''; checkDialog.value?.showModal() }
 async function submitCheck() {
   const t = checkTarget.value!
   if (!checkReason.value.trim()) { toast('请填写原因'); return }
-  await api<Version>(`/versions/${t.versionId}/${checkMode.value}`, { lockRev: t.lockRev, reason: checkReason.value })
-  toast(checkMode.value === 'disable' ? '已停用' : '已标记待核实'); checkDialog.value?.close(); await load()
-  if (detail.value) await openDetail(detail.value)
+  try {
+    const updated = await api<Version>(`/versions/${t.versionId}/${checkMode.value}`, { lockRev: t.lockRev, reason: checkReason.value })
+    toast(checkMode.value === 'disable' ? '已停用' : '已标记待核实'); checkDialog.value?.close(); await load()
+    if (detail.value) await openDetail(updated)
+  } catch (e) {
+    toast((e as Error).message || '操作失败，请重试')
+  }
 }
 
 function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '—' }
@@ -182,7 +218,7 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 <h3>关键条目</h3>
 <section v-if="!detail.document.facts?.length">暂无条目</section>
 <section v-for="(f,i) in detail.document.facts" :key="i" class="cite">
-  <b>{{ f.topic }}</b> <small v-if="f.locator">· {{ f.locator }}</small><p>{{ f.text }}</p>
+  <b>{{ topicName(f.topic) }}</b> <small v-if="f.locator">· {{ f.locator }}</small><p>{{ f.text }}</p>
 </section>
 
 <h3>适用范围</h3>
@@ -238,29 +274,34 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 <h2>{{ formMode==='create' ? '新增资料' : '编辑草稿' }}</h2>
 <p class="form-hint">带 <span class="req">*</span> 的字段为必填项</p>
 <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-<label>标题<span class="req">*</span><input v-model="form.title" required maxlength="200"></label>
-<label>原发布部门<span class="req">*</span><input v-model="form.publisher" required maxlength="120"></label>
+<label>标题<span class="req">*</span><input id="field-title" v-model="form.title" required maxlength="200" :aria-invalid="!!fieldErrors['field-title']"></label>
+<p v-if="fieldErrors['field-title']" class="form-error">{{ fieldErrors['field-title'] }}</p>
+<label>原发布部门<span class="req">*</span><input id="field-publisher" v-model="form.publisher" required maxlength="120" :aria-invalid="!!fieldErrors['field-publisher']"></label>
+<p v-if="fieldErrors['field-publisher']" class="form-error">{{ fieldErrors['field-publisher'] }}</p>
 <div class="row">
 <label>所属部门<span class="req">*</span><select v-model="form.departmentId"><option value="1">教务处</option><option value="2">图书馆</option></select></label>
 <label>资料分类<span class="req">*</span><select v-model="form.categoryId"><option value="1">教务资料</option><option value="2">图书馆服务</option></select></label>
 </div>
 <small>当前版本仅支持教务处与图书馆两个部门及其对应资料分类，跨部门操作将被拒绝。</small>
-<label>原文链接<input v-model="form.sourceUrl" placeholder="https://… 或附件编号"></label>
+<label>原文链接<input id="field-sourceUrl" v-model="form.sourceUrl" placeholder="https://… 或附件编号" :aria-invalid="!!fieldErrors['field-sourceUrl']"></label>
+<p v-if="fieldErrors['field-sourceUrl']" class="form-error">{{ fieldErrors['field-sourceUrl'] }}</p>
 <label>摘要<textarea v-model="form.summary" maxlength="500"></textarea></label>
 <label class="row"><input type="checkbox" v-model="form.demo"> 课程演示资料（学生端显示演示标识）</label>
 
 <h3>关键条目</h3>
 <div v-for="(f,i) in form.facts" :key="i" class="cite">
-  <div class="row"><label>主题<span class="req">*</span><select v-model="f.topic"><option value="" disabled>请选择主题</option><option v-for="t in topicOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></label><button type="button" class="red" @click="removeFact(i)">删除</button></div>
-  <label>条目文本<span class="req">*</span><textarea v-model="f.text" required></textarea></label>
+  <div class="row"><label>主题<span class="req">*</span><select :id="`fact-${i}-topic`" v-model="f.topic"><option value="" disabled>请选择主题</option><option v-for="t in topicOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></label><button type="button" class="red" @click="removeFact(i)">删除</button></div>
+  <p v-if="fieldErrors[`fact-${i}-topic`]" class="form-error">{{ fieldErrors[`fact-${i}-topic`] }}</p>
+  <label>条目文本<span class="req">*</span><textarea :id="`fact-${i}-text`" v-model="f.text" required></textarea></label>
+  <p v-if="fieldErrors[`fact-${i}-text`]" class="form-error">{{ fieldErrors[`fact-${i}-text`] }}</p>
   <label>原文位置<input v-model="f.locator" placeholder="如 校历右下方"></label>
 </div>
 <button type="button" @click="addFact">＋ 添加入口</button>
 
 <h3>适用范围</h3>
 <div v-for="(s,i) in form.scopes" :key="i" class="cite">
-  <div class="row"><label>校区<input v-model="s.campus"></label><label>学院<input v-model="s.college"></label><button type="button" class="red" @click="removeScope(i)">删除</button></div>
-  <div class="row"><label>对象<input v-model="s.studentType"></label><label>年级<input v-model="s.grade"></label><label>学期<input v-model="s.term"></label></div>
+  <div class="row"><label>校区<select v-model="s.campus"><option value="">不限</option><option v-for="c in scopeOptions(campusOptions, s.campus)" :key="c" :value="c">{{ c }}</option></select></label><label>学院<input v-model="s.college"></label><button type="button" class="red" @click="removeScope(i)">删除</button></div>
+  <div class="row"><label>对象<input v-model="s.studentType"></label><label>年级<select v-model="s.grade"><option value="">不限</option><option v-for="g in scopeOptions(gradeOptions, s.grade)" :key="g" :value="g">{{ g }}</option></select></label><label>学期<select v-model="s.term"><option value="">不限</option><option v-for="t in scopeOptions(termOptions, s.term)" :key="t" :value="t">{{ t }}</option></select></label></div>
 </div>
 <button type="button" @click="addScope">＋ 添加范围</button>
 
