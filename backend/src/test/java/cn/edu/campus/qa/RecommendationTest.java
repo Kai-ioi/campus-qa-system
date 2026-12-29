@@ -89,9 +89,9 @@ class RecommendationTest {
                 ? new FactEntry(f.factId(), f.topic(), f.scope(), f.locator(), "寒假 1 月 20 日至 2 月 19 日。",
                         f.conditions(), f.scopeIndex(), f.scopeId())
                 : f).toList();
-        // 种子文档 source_uri 为内部证据路径(/api/v1/evidence/...)，服务层只接受 http/https；修订时改用合法链接。
+        // 修订保留原校历附件和条目条件。
         var edited = new Draft(d2.title(), d2.categoryId(), d2.departmentId(), d2.publisher(), d2.summary(),
-                "https://www.nbu.edu.cn/test.htm", null, d2.officialDate(), d2.checkedAt(), newFacts, d2.scopes(), d2.demo());
+                d2.sourceUrl(), d2.attachmentKey(), d2.officialDate(), d2.checkedAt(), newFacts, d2.scopes(), d2.demo());
         var v2e = knowledge.updateDraft(academic(), v2.versionId(), new Edit(v2.lockRev(), edited), "req");
         String oldScope = v1.document().scopes().get(0).scopeId();
         String newScope = v2e.document().scopes().get(0).scopeId();
@@ -104,6 +104,7 @@ class RecommendationTest {
         assertTrue(q.path("message").asText().contains("1 月 20 日"), "发布 v2 后应采用 v2 依据: " + q.path("message").asText());
         assertFalse(q.path("message").asText().contains("1 月 18 日"), "未经复核的旧标准答案(v1)不应被使用");
         assertEquals("v2", q.path("citations").get(0).path("versionId").asText());
+        assertEquals("/api/v1/evidence/DOC-13", q.at("/citations/0/url").asText());
     }
 
     @Test void insufficientConditionsClarify() throws Exception {

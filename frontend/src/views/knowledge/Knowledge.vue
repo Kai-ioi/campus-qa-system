@@ -19,13 +19,15 @@ const topicOptions = [
   { value:'classes', label:'课程安排' }, { value:'gate', label:'南门位置' },
   { value:'building', label:'教学楼位置' }, { value:'location', label:'位置查询' },
   { value:'library', label:'图书馆介绍' }, { value:'phone', label:'办公电话' },
+  { value:'lostFound', label:'失物招领' },
+  { value:'deadline', label:'学院办理截止日期' },
   { value:'award', label:'奖助学金' }, { value:'plan', label:'开课计划' },
   { value:'registration', label:'注册安排' }, { value:'card', label:'学生证补办' }
 ]
 function topicName(topic: string): string {
   return topicOptions.find(t => t.value === topic)?.label ?? topic
 }
-const campusOptions = ['东校区','西校区','北校区']
+const campusOptions = ['主校区']
 const gradeOptions = ['2021级','2022级','2023级','2024级','2025级','2026级']
 const termOptions = [
   '2021—2022学年第一学期','2021—2022学年第二学期',
@@ -97,15 +99,19 @@ function openEdit(v: Version) {
   form.value = { title:v.document.title, categoryId:v.document.categoryId, departmentId:v.document.departmentId,
     publisher:v.document.publisher, summary:v.document.summary||'', sourceUrl:v.document.sourceUrl||'',
     attachmentKey:v.document.attachmentKey||'', officialDate:v.document.officialDate||'', checkedAt:v.document.checkedAt||'',
-    facts:(v.document.facts||[]).map(f => ({ topic:f.topic, scope:f.scope||'', locator:f.locator||'', text:f.text })),
-    scopes:(v.document.scopes||[]).map(s => ({ campus:s.campus||'', college:s.college||'', studentType:s.studentType||'', grade:s.grade||'', term:s.term||'' })),
+    facts:(v.document.facts||[]).map(f => ({ ...f, scopeIndex:Math.max(0, v.document.scopes.findIndex(s => s.scopeId===f.scopeId)) })),
+    scopes:(v.document.scopes||[]).map(s => ({ ...s })),
     demo:v.document.demo }
   formMode.value = 'edit'; editingVersionId.value = v.versionId; editingLockRev.value = v.lockRev; formError.value = ''; fieldErrors.value = {}; formDialog.value?.showModal()
 }
-function addFact() { form.value.facts.push({ topic:'', text:'' }) }
+function addFact() { form.value.facts.push({ topic:'', text:'', scopeIndex:0 }) }
 function removeFact(i: number) { form.value.facts.splice(i, 1) }
 function addScope() { form.value.scopes.push({ campus:'', college:'', studentType:'', grade:'', term:'' }) }
-function removeScope(i: number) { form.value.scopes.splice(i, 1) }
+function removeScope(i: number) {
+  if (form.value.facts.some(f => f.scopeIndex===i)) { toast('请先移走或删除该范围的条目'); return }
+  form.value.scopes.splice(i, 1)
+  for(const f of form.value.facts) if(f.scopeIndex!=null && f.scopeIndex>i) f.scopeIndex--
+}
 
 function validateForm(): boolean {
   fieldErrors.value = {}
@@ -113,7 +119,8 @@ function validateForm(): boolean {
   if (!f.title.trim()) fieldErrors.value['field-title'] = '请填写资料标题'
   if (!f.publisher.trim()) fieldErrors.value['field-publisher'] = '请填写原发布部门'
   const url = (f.sourceUrl || '').trim()
-  if (url && !/^https?:\/\/[^\s]+$/.test(url)) fieldErrors.value['field-sourceUrl'] = '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
+  const attachment = formMode.value==='edit' && /^DOC-1[23]$/.test(f.attachmentKey||'') && url==='/api/v1/evidence/'+f.attachmentKey
+  if (url && !attachment && !/^https?:\/\/[^\s]+$/.test(url)) fieldErrors.value['field-sourceUrl'] = '原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址'
   for (let i = 0; i < f.facts.length; i++) {
     const fact = f.facts[i]
     if (!fact.topic.trim()) fieldErrors.value[`fact-${i}-topic`] = `关键条目 ${i + 1} 缺少主题`
@@ -147,7 +154,13 @@ async function submitForm() {
   }
 }
 
-function openPublish(v: Version) { publishTarget.value = v; publishVerified.value = true; publishReplaceAll.value = v.versionNo > 1; publishDialog.value?.showModal() }
+async function openPublish(v: Version) {
+  if (v.versionNo > 1) versions.value = await api<Version[]>('/documents/'+v.documentId+'/versions')
+  publishTarget.value = v
+  publishVerified.value = false
+  publishReplaceAll.value = v.versionNo > 1
+  publishDialog.value?.showModal()
+}
 async function submitPublish() {
   const t = publishTarget.value!
   try {
@@ -161,12 +174,16 @@ async function submitPublish() {
 }
 function buildReplacements(target: Version): { oldScopeId: string; newScopeId: string }[] {
   if (!publishReplaceAll.value) return []
-  const prev = versions.value.find(v => v.versionNo === target.versionNo - 1)
-  if (!prev) return []
+  const prev = versions.value.find(v => v.documentId === target.documentId && v.versionNo < target.versionNo && v.state!=='DRAFT')
+  if (!prev) throw Error('未找到可替代的旧版本，请刷新或取消替代')
   const old = prev.document.scopes || [], neu = target.document.scopes || []
   const out: { oldScopeId: string; newScopeId: string }[] = []
-  for (let i = 0; i < Math.min(old.length, neu.length); i++)
-    if (old[i].scopeId && neu[i].scopeId) out.push({ oldScopeId: old[i].scopeId!, newScopeId: neu[i].scopeId! })
+  const key = (s:ScopeView) => JSON.stringify([s.campus,s.college,s.studentType,s.grade,s.term].map(v => v?.trim()||''))
+  for (const s of old) {
+    const next = neu.find(n => key(n)===key(s))
+    if (s.scopeId && next?.scopeId) out.push({ oldScopeId:s.scopeId, newScopeId:next.scopeId })
+  }
+  if (!out.length) throw Error('未匹配到相同范围，请核对范围或取消替代')
   return out
 }
 
@@ -283,7 +300,8 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 <label>资料分类<span class="req">*</span><select v-model="form.categoryId"><option value="1">教务资料</option><option value="2">图书馆服务</option></select></label>
 </div>
 <small>当前版本仅支持教务处与图书馆两个部门及其对应资料分类，跨部门操作将被拒绝。</small>
-<label>原文链接<input id="field-sourceUrl" v-model="form.sourceUrl" placeholder="https://… 或附件编号" :aria-invalid="!!fieldErrors['field-sourceUrl']"></label>
+<label>原文链接<input id="field-sourceUrl" v-model="form.sourceUrl" placeholder="https://…" :aria-invalid="!!fieldErrors['field-sourceUrl']"></label>
+<small>问答引用支持宁波大学官网及其子站的 HTTPS 地址，校历和地图可保留原附件路径。</small>
 <p v-if="fieldErrors['field-sourceUrl']" class="form-error">{{ fieldErrors['field-sourceUrl'] }}</p>
 <label>摘要<textarea v-model="form.summary" maxlength="500"></textarea></label>
 <label class="row"><input type="checkbox" v-model="form.demo"> 课程演示资料（学生端显示演示标识）</label>
@@ -295,11 +313,13 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
   <label>条目文本<span class="req">*</span><textarea :id="`fact-${i}-text`" v-model="f.text" required></textarea></label>
   <p v-if="fieldErrors[`fact-${i}-text`]" class="form-error">{{ fieldErrors[`fact-${i}-text`] }}</p>
   <label>原文位置<input v-model="f.locator" placeholder="如 校历右下方"></label>
+  <label v-if="form.scopes.length>1">适用范围<select v-model="f.scopeIndex"><option v-for="(s,j) in form.scopes" :key="j" :value="j">范围 {{j+1}} {{s.college}} {{s.studentType}} {{s.term}}</option></select></label>
 </div>
 <button type="button" @click="addFact">＋ 添加入口</button>
 
 <h3>适用范围</h3>
 <div v-for="(s,i) in form.scopes" :key="i" class="cite">
+  <b>范围 {{i+1}}</b>
   <div class="row"><label>校区<select v-model="s.campus"><option value="">不限</option><option v-for="c in scopeOptions(campusOptions, s.campus)" :key="c" :value="c">{{ c }}</option></select></label><label>学院<input v-model="s.college"></label><button type="button" class="red" @click="removeScope(i)">删除</button></div>
   <div class="row"><label>对象<input v-model="s.studentType"></label><label>年级<select v-model="s.grade"><option value="">不限</option><option v-for="g in scopeOptions(gradeOptions, s.grade)" :key="g" :value="g">{{ g }}</option></select></label><label>学期<select v-model="s.term"><option value="">不限</option><option v-for="t in scopeOptions(termOptions, s.term)" :key="t" :value="t">{{ t }}</option></select></label></div>
 </div>
@@ -312,7 +332,7 @@ function fmt(ts?: string) { return ts ? new Date(ts).toLocaleString('zh-CN', { h
 <h2>核对并发布 · v{{ publishTarget.versionNo }}</h2>
 <p>发布前请核对来源、条目与适用范围。发布后学生可按适用范围检索到该版本。</p>
 <label class="row"><input type="checkbox" v-model="publishVerified"> 我已核对来源与内容</label>
-<label v-if="publishTarget.versionNo>1" class="row"><input type="checkbox" v-model="publishReplaceAll"> 完全替代前一版本（新问题采用本版）</label>
+<label v-if="publishTarget.versionNo>1" class="row"><input type="checkbox" v-model="publishReplaceAll"> 替代上一版中相同的适用范围，保留其余范围</label>
 <div class="row"><button class="primary" :disabled="!publishVerified">确认发布</button><button type="button" @click="publishDialog?.close()">关闭</button></div>
 </form></dialog>
 

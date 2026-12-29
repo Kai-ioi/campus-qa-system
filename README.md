@@ -1,59 +1,58 @@
-# campus-qa-system · 校园事务问答系统
+# 系统二 · 校园事务问答系统
 
-宁波大学软件工程课程项目。第二阶段框架基线 **v0.1.0**。本机演示服务仅监听 127.0.0.1，不要转发到公网或输入个人敏感数据。
+宁波大学软件工程课程项目。学生可以查询校历、地图和教学通知，补充条件后查看依据与原图。部门维护员可以修订资料、处理反馈。历史会话保留每次答复当时的引用版本。
 
-## 小组开发入口
+[验收台账与实测结果](docs/stage4/验收台账.md) · [自动构建和演示包](https://github.com/Kai-ioi/campus-qa-system/actions/workflows/check.yml) · [任务与分工](docs/stage3/任务表.md) · [权限与审计](docs/stage4/权限与审计对照.md) · [开发指南](CONTRIBUTING.md)
 
-从 **develop** 拉取工程。先看[四个模块的任务表](docs/stage3/任务表.md)和[首次运行、分支与 PR 操作](CONTRIBUTING.md)。[查看当前 Issues](https://github.com/Kai-ioi/campus-qa-system/issues)。
+## 快速体验
 
-## 体验系统
+1. 登录 GitHub，打开上方「自动构建和演示包」，选择最新一次成功的集成检查，在 **Artifacts** 下载 **campus-qa-demo** 并完整解压。压缩包保留 30 天，也可以按下文从源码构建。
+2. 使用 Java 21。Windows 双击包内的 `start-demo.cmd`，其他平台在解压目录执行 `java -jar campus-qa-0.1.0.jar`。看到 `Started CampusApplication` 后打开 <http://127.0.0.1:8080/>。端口已占用时在启动命令末尾加 `--server.port=8090`。
+3. 选择演示身份。新建本机演示库的初始密码为 `CampusDemo26!`。刷新页面后重新登录。请勿输入真实校园账号、证件或密码，服务仅供本机使用。按 Ctrl+C 停止。
 
-使用演示压缩包时，先完整解压，安装 Java 21。Windows 双击 start-demo.cmd，其他环境在解压目录执行 `java -jar campus-qa-0.1.0.jar`。看到 Started CampusApplication 后打开 <http://127.0.0.1:8080/>。保持终端运行，Ctrl+C 停止。若端口冲突，可在 PowerShell 设置 `$env:PORT='8090'` 再启动，对应访问 8090。
+### 建议检查顺序
 
-演示默认密码为 `CampusDemo26!`，仅适用于第一次创建的本地演示库。刷新后需重新登录。
-
-| 账号 | 身份 | 能体验的功能 |
+| 登录账号 | 操作 | 预期结果 |
 |---|---|---|
-| student01、student02、student03 | 本科、硕士、博士的演示入口，共用学生角色 | 问答、追问、原图、个人历史、反馈 |
-| academic01 | 教务处 | 查看校历及教学通知，草稿、发布、停用和反馈 |
-| library01 | 图书馆 | 本部门资料与反馈，不能操作教务资料 |
-| coordinator01 | 反馈协调员 | 分派无唯一归属的反馈 |
-| admin01 | 管理员 | 查看账号、授权和审计计数，无隐含资料编辑权 |
+| `student01` | 手动输入「什么时候放寒假？」再补「2026—2027 学年」 | 首轮询问学年，补充后返回 2027 年 1 月 18 日至 2 月 19 日。可查看项目组提供的校历原图并提交反馈 |
+| `academic01` | 在「反馈处理」受理，在「资料管理」查看 DOC-13，另建修订草稿，保留附件和条目，核对后发布 | 版本与日志新增记录，可在反馈处理页关联修订并提交结论 |
+| `student01` | 在「历史会话」继续咨询并比较新旧引用，在「我的反馈」核对结果。另问「一本书能借多久？」并反馈 | 旧答复保留原版本，新答复使用新版本。缺少借阅规则时给出咨询指引 |
+| `coordinator01` → `library01` | 将无引用的借阅反馈分派给图书馆，图书馆受理，选择「暂无法核实」并填写说明 | 学生可查看结论，图书馆无权编辑教务处资料 |
+| `student02`、`student03` | 查看各自的历史会话，试问「主校区南门在哪里？」 | 看不到其他学生的记录，可核对地图南侧的南大门标注 |
+| `admin01` | 打开运行概览 | 仅展示账号、授权和审计统计 |
 
-### 建议走查
+## 四人分工与合并记录
 
-1. student01 选择“什么时候放寒假？”，补充 2026—2027 学年，核对 2027 年 1 月 18 日至 2 月 19 日和校历原图。提交反馈。
-2. academic01 在反馈处理中受理。资料管理中新建修订草稿，先模拟发布失败，再核对发布。查看版本与日志并处理反馈。
-3. student01 从历史会话查看原引用，发起新问题比较版本。另问“图书馆的书可以借多久？”并反馈。
-4. coordinator01 将无引用反馈分派给图书馆，library01 受理并结案。学生查看结论，删除关联会话后各端不再展示该反馈。
-5. 检查 admin01 只有运行概览。服务重启后演示会话重置，账号和审计保留。
+| GitHub 账号 | 工作范围 | 已合入 develop 的 PR |
+|---|---|---|
+| Kai-ioi | T05–T09 问答引擎、条件识别、检索、引用与异常处理 | [#29](https://github.com/Kai-ioi/campus-qa-system/pull/29)、[#30](https://github.com/Kai-ioi/campus-qa-system/pull/30)、[#31](https://github.com/Kai-ioi/campus-qa-system/pull/31)、[#32](https://github.com/Kai-ioi/campus-qa-system/pull/32)、[#33](https://github.com/Kai-ioi/campus-qa-system/pull/33) |
+| gsaim | T10–T16 学生问答、历史会话、到期清理和推荐 | [#34](https://github.com/Kai-ioi/campus-qa-system/pull/34)、[#39](https://github.com/Kai-ioi/campus-qa-system/pull/39) |
+| wnx66 | T17–T23 资料草稿、版本发布、范围替代和知识库访问 | [#35](https://github.com/Kai-ioi/campus-qa-system/pull/35)、[#40](https://github.com/Kai-ioi/campus-qa-system/pull/40) |
+| wwwa350 | T24–T31 账号授权、审计、反馈分派和验收台账 | [#36](https://github.com/Kai-ioi/campus-qa-system/pull/36)、[#37](https://github.com/Kai-ioi/campus-qa-system/pull/37)、[#38](https://github.com/Kai-ioi/campus-qa-system/pull/38) |
 
-## 从源码开发
+T01–T04 为[公共工程基线](https://github.com/Kai-ioi/campus-qa-system/commit/b079cacfccfa63603b73d78bf749286fa825cf51)。表中按 PR 发起账号归属，保留原始提交历史。日常开发使用 `develop`，课程检查使用 `main`。验收状态逐项见台账。
 
-工具参考为 JDK 21、Maven 3.9、Node 18.19.0 与 npm 10.2.3。建议使用随项目的锁文件。需要可用 Maven 和 npm 仓库或本地离线缓存。源码包不含依赖缓存。前后端分开启动时打开两个终端。
+## 从源码运行
 
-```powershell
-# 终端一，从仓库根目录开始
-cd backend
-mvn spring-boot:run
-```
+准备 JDK 21、Maven 3.9、Node.js 22、npm、Python 3.10+。首次构建需要能访问 npm 和 Maven 仓库。从仓库根目录执行以下命令。
 
-```powershell
-# 终端二，从仓库根目录开始
+```sh
 cd frontend
 npm ci
-npm run dev
+npm run build
+cd ../backend
+mvn clean package
+java -jar target/campus-qa-0.1.0.jar
 ```
 
-浏览器访问 <http://127.0.0.1:5173/>，Vite 代理 /api 到 8080。需要自定义地址时设置 API_TARGET。合并构建先在 frontend 运行 npm run build，再在 backend 运行 mvn clean package。不要单独将未嵌入前端的后端 jar 作为演示包。
+先构建前端，Maven 再把页面和两张原图打入同一个 JAR。开发时可在 `backend` 运行 `mvn spring-boot:run`，在 `frontend` 执行 `npm ci` 和 `npm run dev`，访问 <http://127.0.0.1:5173/>。Vite 默认将 `/api` 转发到 8080。
 
-### 自动复测
+### 一键复测
 
-在根目录运行 `python scripts/verify.py`（Python 3.10+），会将源码复制到独立目录，安装锁定前端依赖、类型检查、构建、执行后端测试并启动 JAR 两次。结果在 .work/verify-*/verification.json。已有本机 .work/npm 和 .work/m2 缓存时可用 `python scripts/verify.py --offline`。仅测试现有 JAR 可用 `python scripts/smoke.py backend/target/campus-qa-0.1.0.jar`。复测始终使用临时库。
+在仓库根目录运行 `python scripts/verify.py`。脚本在独立目录安装锁定依赖、执行 Vue 类型检查和构建、运行后端测试、验证打包结果，并使用临时 H2 数据库两次启动 JAR。终端输出每项结果，报告位于 `.work/verify-*/verification.json`。已准备 `.work/npm` 和 `.work/m2` 的环境可加 `--offline`。
 
-## 框架边界
+## 实现范围
 
-- Spring Boot 3.5.7、Spring Security、JWT、BCrypt、Spring JDBC、H2 文件库、Flyway。账号、角色、部门、权限、初始目录和操作审计落库。演示用户在首次启动时补齐，重启不重置已有授权。令牌默认一小时有效，保存在页面内存，未设置 JWT_SECRET 时启动时生成临时签名密钥。
-- Vue 3、TypeScript、Vite、Vue Router、Element Plus 图标，使用 Vue ref 和 fetch 封装统一状态与请求。第一阶段建议的 MySQL、MyBatis-Plus、Pinia、Axios 尚未引入。H2 的 MySQL 模式不代表 MySQL 兼容性已验证。
-- 固定规则问答、会话、版本操作和反馈在服务进程内模拟。新增资料为表单占位。未接入外部模型和学校系统，未实现永久历史、到期任务、备份清理、完整版本替代及全部业务规则。详见 [框架接口及交接](docs/stage2/接口及交接.md)。
-- 本机 data 目录保存演示库。演示密码仅供课程试用。配置示例见 .env.example，Spring Boot 不会自动读取此文件，需设置对应环境变量。
+- Vue 3、TypeScript、Vite 与 Spring Boot 3、Spring Security、JDBC、Flyway、H2。默认使用工作目录下的 `data/` 保存账号、会话、资料、反馈与审计。重启保留数据。删除或到期的会话立即退出查询，后台定时清理关联记录。
+- 默认按主题和适用条件检索已发布的课程条目，展示选中的原文片段和依据。校历和地图由项目组提供，同名教学楼为消歧样例。外部模型默认关闭，成绩、实时馆藏和办理进度只提供查询指引。配置见 [.env.example](.env.example) 和[问答说明](docs/stage4/问答引擎联调.md)。
+- [OpenAPI](docs/design/openapi.json) 和[第二阶段交接](docs/stage2/接口及交接.md)保留设计及历史记录。当前实现以控制器和[打包检查](scripts/smoke.py)为准。工程沿用 `0.1.0` 文件名，旧标签 `v0.1.0` 对应早期框架。

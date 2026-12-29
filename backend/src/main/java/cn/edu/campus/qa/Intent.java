@@ -17,6 +17,7 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
         String s=Normalizer.normalize(raw,Normalizer.Form.NFKC).replaceAll("[\\s\\p{Z}]+","");
         String topic=detect(s);
         Map<String,String> fields=new HashMap<>();
+        if(s.contains("主校区")||s.contains("风华路校区"))fields.put("campus","主校区");
         var years=YEAR.matcher(s);
         if(years.find()){
             int a=2000+Integer.parseInt(years.group(1))%100, b=2000+Integer.parseInt(years.group(2))%100;
@@ -67,8 +68,10 @@ record Intent(String topic, Map<String,String> slots, boolean ambiguous) {
     private static String detect(String s){
         if(s.matches(".*(成绩|审批|进度|办理到|馆藏|现在.*借|可借吗|能借吗|有没有这本|馆里有|有库存|在架|还有书).*"))return "live";
         if(s.contains("学生证"))return "card";
+        if(s.matches(".*(失物招领|捡到.*(物品|东西|登记|交给|上交)).*"))return "lostFound";
         if(s.matches(".*(续借|借阅|借多久|借几天|借多长|借书|能借).*"))return "loan";
         if(s.matches(".*(奖学金|奖助|国奖|助学金).*"))return "award";
+        if(s.contains("截止") && s.contains("学院"))return "deadline";
         if(s.contains("开课计划"))return "plan";
         if(s.contains("注册"))return "registration";
         if(s.matches(".*(电话|联系方式|联系号码).*"))return "phone";

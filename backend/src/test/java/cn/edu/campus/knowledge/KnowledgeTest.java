@@ -118,6 +118,18 @@ class KnowledgeTest {
         assertTrue(facts.stream().noneMatch(f -> "甲学院".equals(f.conditions().get("college")) && f.version() == 1));
     }
 
+    @Test void scopeLimitsAnswersAndExpiredFactsAreExcluded() {
+        var target = new ScopeView(null,"主校区","甲学院","硕士生","2026级","2026—2027学年第二学期",null,null,null);
+        var expired = new ScopeView(null,null,"乙学院",null,null,null,null,"2000-01-01",null);
+        var v=service.createDocument(academic(),draft("范围测试","lostFound","测试","1","",
+                List.of(fact("lostFound","有效",Map.of(),0),fact("lostFound","过期",Map.of(),1)),List.of(target,expired)),"scope");
+        service.publish(academic(),v.versionId(),new Publish(0,List.of(),true),"pub");
+        var facts=service.publishedFacts().stream().filter(f->f.code().equals(v.documentId())).toList();
+        assertEquals(1,facts.size());
+        assertEquals(Map.of("campus","主校区","college","甲学院","level","硕士","cohort","2026","academicYear","2026-2027","term","2"),
+                facts.getFirst().conditions());
+    }
+
     @Test void draftValidation() {
         var u = academic();
         var scopes = List.of(scope(""));

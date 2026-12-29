@@ -268,6 +268,7 @@ public class SessionService {
     }
 
     private void cleanupSession(long sessionId) {
+        db.update("delete from feedback_ticket where session_id=?", sessionId);
         db.update("delete from qa_citation where answer_id in"
                 + " (select a.id from qa_answer a join qa_question q on q.id=a.question_id where q.session_id=?)",
                 sessionId);
@@ -390,8 +391,12 @@ public class SessionService {
         }, userId, operation, requestId);
         if (rows.isEmpty()) return null;
         if (!rows.get(0).get("digest").equals(digest)) throw new ResponseStatusException(CONFLICT);
-        if ("DONE".equals(rows.get(0).get("state")) && rows.get(0).get("resource_id") != null)
-            return loadAnswer(((Number) rows.get(0).get("resource_id")).longValue());
+        if ("DONE".equals(rows.get(0).get("state")) && rows.get(0).get("resource_id") != null) {
+            long answerId = ((Number) rows.get(0).get("resource_id")).longValue();
+            // Retrying a request must respect deletion and expiry just like opening history.
+            if (!answerExists(String.valueOf(answerId))) throw new ResponseStatusException(NOT_FOUND);
+            return loadAnswer(answerId);
+        }
         throw new ResponseStatusException(CONFLICT);
     }
 

@@ -19,6 +19,7 @@ const sessions=ref<Session[]>([])
 const prompts=ref<Prompt[]>([])
 const sid=ref(''),text=ref(''),busy=ref(false),loading=ref(true)
 const selected=ref<Answer>(),dialog=ref<HTMLDialogElement>(),reason=ref('BROKEN_LINK')
+const note=ref(''),submitting=ref(false)
 const labels:Record<string,string>={ANSWER:'有据答复',GUIDE:'查询指引',UNKNOWN:'无法确认',CLARIFY:'需要补充',FAILED:'服务异常',CONFLICT:'资料冲突',ENDED:'追问已结束'}
 const last=computed(()=>messages.value.at(-1)?.answer)
 
@@ -82,10 +83,14 @@ async function change(a:Answer,action:'cancel'|'retry'){
 }
 
 function newSession(){sid.value='';messages.value=[];text.value=''}
-function report(a:Answer){selected.value=a;dialog.value?.showModal()}
+function report(a:Answer){selected.value=a;note.value='';reason.value='BROKEN_LINK';dialog.value?.showModal()}
 async function submit(){
-  await api('/feedback',{answerId:selected.value!.answerId,type:reason.value})
-  dialog.value?.close();toast('已提交，可在“我的反馈”查看')
+  if(submitting.value)return
+  submitting.value=true
+  try {
+    await api('/feedback',{answerId:selected.value!.answerId,type:reason.value,note:note.value.trim()||undefined})
+    dialog.value?.close();toast('已提交，可在“我的反馈”查看')
+  }finally{submitting.value=false}
 }
 async function remove(id:string){
   if(!confirm('删除后将无法访问这条会话及其关联反馈，继续吗？'))return
@@ -128,5 +133,6 @@ async function remove(id:string){
 <small>课程资料仅供演示，实际安排请核对原文。请勿输入密码、证件等个人信息。</small>
 <dialog ref="dialog"><form @submit.prevent="submit"><h2>反馈此答复</h2><p>{{selected?.message}}</p>
 <label>反馈原因<select v-model="reason"><option value="BROKEN_LINK">原文打不开</option><option value="INACCURATE">答案不准确</option><option value="UNRESOLVED">没解决问题</option></select></label>
-<div class="row"><button class="primary">提交反馈</button><button type="button" @click="dialog?.close()">取消</button></div></form></dialog>
+<label>补充说明（选填）<textarea v-model="note" maxlength="500" placeholder="请勿填写个人信息。同一答复的同类反馈仅保留首次提交。"></textarea></label>
+<div class="row"><button class="primary" :disabled="submitting">提交反馈</button><button type="button" @click="dialog?.close()">取消</button></div></form></dialog>
 </template></template>
