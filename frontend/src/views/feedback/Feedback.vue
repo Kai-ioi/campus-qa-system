@@ -6,6 +6,12 @@ import {api,toast} from '../../api/client'
 interface Ticket {
   feedbackId:string;state:string;type:string;createdAt?:string;note?:string;lockRev:number;
   sourceHints?:string[];conclusion?:string;explanation?:string;answerExcerpt?:string;
+  evidence?:{documentId:string;versionId:string;title:string}[];revisionVersionId?:string;
+}
+interface Revision {documentId:string;versionId:string;versionNo:number;state:string}
+const revisions=ref<Revision[]>([]),chosen=ref<Record<string,string>>({})
+function available(t:Ticket){
+  return revisions.value.filter(v=>v.state==='PUBLISHED' && t.evidence?.some(c=>c.documentId===v.documentId && c.versionId!=='v'+v.versionNo))
 }
 const route=useRoute()
 const dispatch=route.path.endsWith('dispatch'), work=route.path.endsWith('work')
@@ -19,7 +25,8 @@ const resultLabels:Record<string,string>={FIXED:'已修正',APPLICABLE:'原答�
 async function load(){
   try{
     tickets.value=await api<Ticket[]>(path)
-    for(const t of tickets.value){dept.value[t.feedbackId]='1';conclusion.value[t.feedbackId]='FIXED'}
+    if(work && tickets.value.some(t=>t.state==='WORKING' && t.evidence?.length)) revisions.value=await api<Revision[]>('/documents')
+    for(const t of tickets.value){dept.value[t.feedbackId]='1';conclusion.value[t.feedbackId]='FIXED';chosen.value[t.feedbackId]=''}
   }finally{loading.value=false}
 }
 onMounted(load)
@@ -32,7 +39,9 @@ async function start(t:Ticket){
   await load();toast('已开始处理')
 }
 async function resolve(t:Ticket){
-  await api('/feedback/'+t.feedbackId+'/resolve',{lockRev:t.lockRev,conclusion:conclusion.value[t.feedbackId],explanation:detail.value[t.feedbackId]})
+  const result=conclusion.value[t.feedbackId]
+  await api('/feedback/'+t.feedbackId+'/resolve',{lockRev:t.lockRev,conclusion:result,explanation:detail.value[t.feedbackId],
+    revisionVersionId:result==='FIXED' ? chosen.value[t.feedbackId]||undefined : undefined})
   await load();toast('已提交结论')
 }
 </script>
@@ -44,6 +53,8 @@ async function resolve(t:Ticket){
   <div class="row between"><h2>{{typeLabels[t.type]}}</h2><span class="status">{{stateLabels[t.state]}}</span></div>
   <p v-if="dispatch" class="muted">{{(t.sourceHints||[]).join(' · ')}}</p>
   <p v-else-if="t.answerExcerpt" class="muted">答复片段：{{t.answerExcerpt}}</p>
+  <p v-if="work && t.note">反馈说明：{{t.note}}</p>
+  <p v-for="c in t.evidence" :key="c.documentId+c.versionId">原引用 · {{c.title}}（{{c.documentId}} {{c.versionId}}）</p>
   <div v-if="dispatch" class="row">
     <select v-model="dept[t.feedbackId]" aria-label="处理部门"><option value="1">教务处</option><option value="2">图书馆</option></select>
     <button class="primary" @click="assign(t)">分派</button>
@@ -52,7 +63,9 @@ async function resolve(t:Ticket){
   <form v-if="work&&t.state==='WORKING'" @submit.prevent="resolve(t)">
     <select v-model="conclusion[t.feedbackId]" aria-label="处理结论"><option value="FIXED">已修正</option><option value="APPLICABLE">原答复适用</option><option value="UNVERIFIED">暂无法核实</option></select>
     <label>处理说明<input v-model="detail[t.feedbackId]" required maxlength="200"></label>
+    <label v-if="conclusion[t.feedbackId]==='FIXED' && available(t).length">关联修订版本<select v-model="chosen[t.feedbackId]"><option value="">不关联</option><option v-for="v in available(t)" :key="v.versionId" :value="v.versionId">{{v.documentId}} · v{{v.versionNo}}</option></select></label>
     <button class="primary">提交结论</button>
   </form>
   <div v-if="t.conclusion" class="cite">{{resultLabels[t.conclusion]}}<template v-if="t.explanation"> · {{t.explanation}}</template></div>
+  <small v-if="t.revisionVersionId">关联修订记录编号 {{t.revisionVersionId}}</small>
 </section></template>

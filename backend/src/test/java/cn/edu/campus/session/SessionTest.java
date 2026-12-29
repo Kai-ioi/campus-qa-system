@@ -57,6 +57,7 @@ class SessionTest {
         mvc.perform(delete("/api/v1/sessions/"+sid).header("Authorization",a).header("X-Request-Id","del1")).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/sessions").header("Authorization",a)).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get("/api/v1/sessions/"+sid).header("Authorization",a)).andExpect(status().isNotFound());
+        ask(a,"q1",Map.of("text","什么时候放寒假"),404);
     }
 
     @Test void recommendations() throws Exception{

@@ -47,10 +47,21 @@ public class FeedbackService {
     public Receipt submit(Identity u, String requestId, FeedbackInput input) {
         if (input == null || blank(input.answerId())) throw new ResponseStatusException(BAD_REQUEST, "请选择要反馈的答复");
         if (input.type() == null) throw new ResponseStatusException(BAD_REQUEST, "请选择反馈原因");
+        if (input.note() != null && input.note().length() > 500) throw new ResponseStatusException(BAD_REQUEST, "反馈说明最多 500 字");
         SessionService.AnswerRef ref = sessions.answerOf(input.answerId(), u.userId()); // 校验归属，非本人/不可见抛 404
         long answerId = Long.parseLong(ref.id());
         long sessionId = sessionOf(answerId);
-        long dept = departmentOf(ref.code());
+        // 同一答复并发提交相同原因时，返回已有的工单。
+        db.queryForObject("select id from qa_answer where id=? for update", Long.class, answerId);
+        var prior = db.query("select feedback_id from feedback_ticket where owner_id=? and answer_id=? and type=? order by id limit 1",
+                (rs, i) -> rs.getString(1), Long.valueOf(u.userId()), answerId, input.type().name());
+        if (!prior.isEmpty()) return receipt(prior.getFirst());
+        long dept = 0;
+        for (var citation : evidence(answerId)) {
+            long owner = departmentOf(citation.documentId());
+            if (owner == 0 || (dept != 0 && dept != owner)) { dept = 0; break; }
+            dept = owner;
+        }
         String state = dept > 0 ? "ASSIGNED" : "UNASSIGNED";
         String feedbackId = UUID.randomUUID().toString();
         db.update("""
@@ -148,6 +159,16 @@ public class FeedbackService {
         if (blank(r.explanation())) throw new ResponseStatusException(BAD_REQUEST, "请填写处理说明");
         if (r.explanation().length() > 500) throw new ResponseStatusException(BAD_REQUEST);
         Long revisionId = blank(r.revisionVersionId()) ? null : parseLongOrBad(r.revisionVersionId());
+        if (revisionId != null) {
+            var codes = db.query("""
+                select d.doc_code from kb_document_version v join kb_document d on v.document_id=d.id
+                join sys_data_permission p on p.department_id=d.department_id and p.category_id=d.category_id
+                where v.id=? and d.department_id=? and v.status='PUBLISHED' and v.verified
+                  and p.user_id=? and p.enabled and p.action_code='READ'
+                """, (rs, i) -> rs.getString(1), revisionId, t.departmentId(), Long.valueOf(u.userId()));
+            if (codes.isEmpty() || evidence(t.answerId()).stream().noneMatch(c -> codes.contains(c.documentId())))
+                throw new ResponseStatusException(BAD_REQUEST, "请关联本部门已发布的原引用资料版本");
+        }
         int n = db.update("""
             update feedback_ticket set state='RESOLVED', lock_rev=lock_rev+1, conclusion=?, explanation=?,
               revision_version_id=?, processed_by=?, processed_at=?

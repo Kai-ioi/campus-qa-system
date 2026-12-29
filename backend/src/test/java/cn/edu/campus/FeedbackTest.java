@@ -27,6 +27,7 @@ class FeedbackTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate db;
+    @Autowired cn.edu.campus.qa.SessionService sessions;
 
     String token(String name) throws Exception{
         var response=mvc.perform(post("/api/v1/auth/login").contentType("application/json")
@@ -83,6 +84,31 @@ class FeedbackTest {
         // 图书馆工作台不可见
         mvc.perform(get("/api/v1/feedback/work").header("Authorization",token("library01")))
            .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test void duplicateAndMixedDepartments() throws Exception {
+        long aid=insertAnswer("student01","DOC-13");
+        db.update("""
+            insert into qa_citation(answer_id,version_id,locator,display_snapshot)
+            select answer_id,'DOC-03@v1',locator,replace(display_snapshot,'DOC-13','DOC-03')
+            from qa_citation where answer_id=?
+            """,aid);
+        String student=token("student01");
+        String id=submit(student,aid,"UNRESOLVED","mixed1");
+        org.junit.jupiter.api.Assertions.assertEquals(id,submit(student,aid,"UNRESOLVED","mixed2"));
+        mvc.perform(get("/api/v1/feedback/unassigned").header("Authorization",token("coordinator01")))
+            .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].feedbackId").value(id));
+    }
+
+    @Test void expiredSessionPurgesFeedback() throws Exception {
+        long aid=insertAnswer("student01",null);
+        String student=token("student01");
+        submit(student,aid,"UNRESOLVED","expired1");
+        db.update("update qa_session set expires_at=current_timestamp-1 where id in (select session_id from feedback_ticket where answer_id=?)",aid);
+        mvc.perform(get("/api/v1/feedback/mine").header("Authorization",student)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/v1/feedback/unassigned").header("Authorization",token("coordinator01"))).andExpect(jsonPath("$.length()").value(0));
+        sessions.cleanupExpired();
+        org.junit.jupiter.api.Assertions.assertEquals(0,db.queryForObject("select count(*) from feedback_ticket where answer_id=?",Integer.class,aid));
     }
 
     @Test void submitNoCitationUnassigned() throws Exception{

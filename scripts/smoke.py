@@ -2,6 +2,7 @@
 from pathlib import Path
 import json, os, re, socket, subprocess, sys, time, uuid, tempfile, urllib.request, urllib.error
 from contextlib import contextmanager
+from acceptance import check_questions, check_versions
 
 http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -16,7 +17,7 @@ def serve(jar, cwd, log):
         s.bind(('127.0.0.1',0))
         port=s.getsockname()[1]
     base='http://127.0.0.1:'+str(port)
-    env={k:v for k,v in os.environ.items() if not k.upper().startswith(('SPRING_','DB_','JWT_','DEMO_','SERVER_'))}
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(('SPRING_','DB_','JWT_','DEMO_','SERVER_','MODEL_'))}
     env['PORT']=str(port)
     with open(log,'wb') as out:
         proc=subprocess.Popen(['java','-jar',str(jar.resolve()),'--server.address=127.0.0.1'],
@@ -84,14 +85,22 @@ def verify(base,restart):
     check(api('questions',b,{'text':'主校区南门在哪里'})['citations'][0]['documentId']=='DOC-12','campus map citation')
     draft={'title':'失物招领服务指引','categoryId':'1','departmentId':'1','publisher':'教务处',
            'sourceUrl':'https://www.nbu.edu.cn/test.htm','demo':True,
-           'facts':[{'topic':'phone','locator':'首行','text':'捡到物品可到后勤服务大厅登记。'}],
+           'facts':[{'topic':'lostFound','locator':'首行','scope':'课程演示','text':'捡到物品可到后勤服务大厅登记。'}],
            'scopes':[{'campus':'','college':'','studentType':'','grade':'','term':''}]}
     api('documents',lib,draft,403)
     created=api('documents',dep,draft)
     vid=created['versionId']
+    lost={'text':'捡到物品去哪登记？'}
+    check(api('questions',b,lost)['kind']=='UNKNOWN','unpublished draft excluded from answers')
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':False},400)
+    check(api('questions',b,lost)['kind']=='UNKNOWN','failed publication excluded from answers')
     api('versions/'+vid+'/publish',dep,{'lockRev':0,'replacements':[],'verified':True})
     check(api('versions/'+vid,dep)['state']=='PUBLISHED','create, verify and publish draft')
+    found=api('questions',b,lost)
+    check(found['kind']=='ANSWER' and '后勤服务大厅' in found['message'] and
+          found['citations'][0]['documentId']==created['documentId'] and found['citations'][0]['demo'] and
+          api('questions',b,{'text':'教务处办公电话在哪查？'})['citations'][0]['documentId']=='DOC-07',
+          'published lost-and-found fact and independent phone citation')
     def submit(t):return api('feedback',a,{'answerId':t['answerId'],'type':'UNRESOLVED'})
     ft=submit(ans)
     check(ft['state']=='ASSIGNED' and api('feedback/work',dep)[0]['feedbackId']==ft['feedbackId'] and
@@ -111,6 +120,8 @@ def verify(base,restart):
     check(not api('feedback/work',dep) and len(api('feedback/mine',a))==1 and
           api('versions/'+vid,dep)['state']=='PUBLISHED',
           'deletion hides linked feedback, independent revision retained')
+    check_questions(api, b, check)
+    check_versions(api, b, dep, lib, check)
 
 if __name__=='__main__':
     jar=Path(sys.argv[1]).resolve()

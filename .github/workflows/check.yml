@@ -1,4 +1,4 @@
-name: Framework checks
+name: Campus QA checks
 on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -22,3 +22,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/verify.py
+      - name: Assemble the tested local demo
+        run: |
+          mkdir demo
+          cp .work/verify-*/project/backend/target/campus-qa-0.1.0.jar demo/
+          cp .work/verify-*/verification.json scripts/start-demo.cmd README.md demo/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: campus-qa-demo
+          path: demo/
+          if-no-files-found: error
+          retention-days: 30

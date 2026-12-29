@@ -19,7 +19,7 @@ import java.sql.Timestamp;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -128,7 +128,7 @@ public class KnowledgeService {
 
     @Transactional
     public Version createDocument(Identity u, Draft draft, String requestId) {
-        validateDraft(draft);
+        validateDraft(draft, null);
         long deptId = parseId(draft.departmentId());
         long catId = parseId(draft.categoryId());
         checkMaintain(u, "PUBLISH", deptId, catId);
@@ -153,13 +153,14 @@ public class KnowledgeService {
         if (!"DRAFT".equals(v.status())) throw conflict();
         if (v.lockRev() != edit.lockRev()) throw conflict();
         var d = edit.draft();
-        validateDraft(d);
-        db.update("""
+        validateDraft(d, v);
+        int changed = db.update("""
             update kb_document_version set title=?, summary=?, publisher=?, source_uri=?, attachment_key=?,
               official_date=?, checked_at=?, is_demo=?, lock_rev=lock_rev+1 where id=? and lock_rev=?
             """, d.title(), nullIfBlank(d.summary()), d.publisher(), nullIfBlank(d.sourceUrl()),
                 nullIfBlank(d.attachmentKey()), toDate(d.officialDate()), toDate(d.checkedAt()),
                 d.demo(), vid, edit.lockRev());
+        if (changed != 1) throw conflict();
         db.update("delete from kb_document_scope where version_id=?", vid);
         writeScopesAndFacts(vid, d.facts(), d.scopes());
         log(vid, Long.valueOf(u.userId()), "EDIT", "修改草稿");
@@ -195,9 +196,15 @@ public class KnowledgeService {
 
         var facts = parseFacts(v.factsJson());
         if (facts.isEmpty()) throw new ResponseStatusException(BAD_REQUEST);
-        if (facts.stream().noneMatch(f -> !blank(f.text()) && !blank(f.locator())))
-            throw new ResponseStatusException(BAD_REQUEST);
-        if (loadScopes(vid).isEmpty()) throw new ResponseStatusException(BAD_REQUEST);
+        var scopes = loadScopes(vid);
+        for (var fact : facts) {
+            if (blank(fact.text()) || blank(fact.locator()))
+                throw new ResponseStatusException(BAD_REQUEST, "请为每个关键条目填写文本和原文位置");
+            var scope = scopes.stream().filter(s -> s.id() == fact.scopeId()).findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "请为每个关键条目选择适用范围"));
+            if (conditionsFor(fact, scope) == null)
+                throw new ResponseStatusException(BAD_REQUEST, "适用范围与条目原有条件不一致，请核对");
+        }
 
         // 记录范围替代关系（首次发布 replacements 为空数组）。
         var replacements = p.replacements() == null ? List.<Replacement>of() : p.replacements();
@@ -206,7 +213,7 @@ public class KnowledgeService {
             long newId = parseId(r.newScopeId());
             if (!ownsScope(vid, newId)) throw new ResponseStatusException(BAD_REQUEST);
             Long oldDocId = docIdOfScope(oldId);
-            if (oldDocId == null || oldDocId != v.docId()) throw new ResponseStatusException(BAD_REQUEST);
+            if (oldDocId == null || oldDocId != v.docId() || ownsScope(vid, oldId)) throw new ResponseStatusException(BAD_REQUEST);
             Integer existing = db.queryForObject(
                     "select count(*) from kb_scope_override where old_scope_id=? and new_scope_id=?",
                     Integer.class, oldId, newId);
@@ -214,10 +221,11 @@ public class KnowledgeService {
                 db.update("insert into kb_scope_override(old_scope_id,new_scope_id) values(?,?)", oldId, newId);
         }
 
-        db.update("""
+        int changed = db.update("""
             update kb_document_version set status='PUBLISHED', published_at=?, verified=true,
               publisher_id=?, disable_reason=null, lock_rev=lock_rev+1 where id=? and lock_rev=?
             """, Timestamp.from(Instant.now()), Long.valueOf(u.userId()), vid, p.lockRev());
+        if (changed != 1) throw conflict();
         log(vid, Long.valueOf(u.userId()), "PUBLISH", "核对并发布");
         audit(u, "DOCUMENT_PUBLISH", "OK", requestId);
         return getVersion(u, versionId);
@@ -274,7 +282,13 @@ public class KnowledgeService {
 
     /** 返回当前对问答引擎可见的已发布、已核对、未被替代的条目快照。 */
     public List<CandidateSearch.Fact> publishedFacts() {
-        Set<Long> superseded = new HashSet<>(db.queryForList("select old_scope_id from kb_scope_override", Long.class));
+        Map<Long,ScopeRow> active = new HashMap<>();
+        db.query("""
+            select id, campus, college, student_type, grade, term, valid_from, valid_until
+            from kb_document_scope s where (valid_from is null or valid_from <= current_date)
+              and (valid_until is null or valid_until >= current_date)
+              and not exists (select 1 from kb_scope_override o where o.old_scope_id=s.id)
+            """, rs -> { var scope = scopeRow(rs); active.put(scope.id(), scope); });
         var rows = db.query("""
             select v.version_no, v.title, v.publisher, v.source_uri, v.is_demo, v.facts_json, d.doc_code
             from kb_document_version v join kb_document d on v.document_id=d.id
@@ -284,13 +298,42 @@ public class KnowledgeService {
         var out = new ArrayList<CandidateSearch.Fact>();
         for (var r : rows) {
             for (var f : parseFacts(r.factsJson())) {
-                if (superseded.contains(f.scopeId())) continue;
+                var scope = active.get(f.scopeId());
+                if (scope == null || r.sourceUri() == null) continue;
+                var conditions = conditionsFor(f, scope);
+                if (conditions == null) continue;
+                String label = java.util.stream.Stream.of(scope.campus(), scope.college(), scope.studentType(), scope.grade(), scope.term())
+                        .filter(s -> !blank(s)).collect(java.util.stream.Collectors.joining(" · "));
+                if (!blank(f.scope())) label = label.isEmpty() ? f.scope() : f.scope() + " · " + label;
                 out.add(new CandidateSearch.Fact(f.topic(), r.docCode(), r.versionNo(), r.title(), r.publisher(),
-                        f.scope(), f.locator(), r.sourceUri(), f.text(), f.conditions(), r.demo(),
+                        label.isEmpty() ? "未限定范围" : label, f.locator(), r.sourceUri(), f.text(), conditions, r.demo(),
                         true, true, true, f.standard(), null));
             }
         }
         return out;
+    }
+
+    // 维护端范围和条目条件同时生效。两者冲突时禁止把资料发给不适用的人群。
+    private static Map<String,String> conditionsFor(FactRow f, ScopeRow s) {
+        var result = new HashMap<String,String>(f.conditions());
+        var fields = new HashMap<String,String>();
+        if (!blank(s.college())) fields.put("college", s.college());
+        if (!blank(s.campus())) fields.put("campus", s.campus());
+        if (!blank(s.studentType())) fields.put("level", s.studentType().replaceFirst("生$", ""));
+        if (!blank(s.grade())) fields.put("cohort", s.grade().replaceFirst("级$", ""));
+        if (!blank(s.term())) {
+            String term = s.term().replace('—', '-').replace(" ", "");
+            if (term.matches("[0-9]{4}-[0-9]{4}学年第[一二12]学期")) {
+                fields.put("academicYear", term.substring(0, 9));
+                term = term.substring(11);
+            }
+            fields.put("term", term.replaceAll("第[一1]学期", "1").replaceAll("第[二2]学期", "2"));
+        }
+        for (var field : fields.entrySet()) {
+            String prior = result.putIfAbsent(field.getKey(), field.getValue());
+            if (prior != null && !prior.equals(field.getValue())) return null;
+        }
+        return result;
     }
 
     private record PublishedRow(int versionNo, String title, String publisher, String sourceUri,
@@ -397,9 +440,13 @@ public class KnowledgeService {
         return db.query("""
             select id, campus, college, student_type, grade, term, valid_from, valid_until
             from kb_document_scope where version_id=? order by id
-            """, (rs, i) -> new ScopeRow(rs.getLong("id"), rs.getString("campus"), rs.getString("college"),
+            """, (rs, i) -> scopeRow(rs), versionId);
+    }
+
+    private static ScopeRow scopeRow(ResultSet rs) throws SQLException {
+        return new ScopeRow(rs.getLong("id"), rs.getString("campus"), rs.getString("college"),
                 rs.getString("student_type"), rs.getString("grade"), rs.getString("term"),
-                dateStr(rs, "valid_from"), dateStr(rs, "valid_until")), versionId);
+                dateStr(rs, "valid_from"), dateStr(rs, "valid_until"));
     }
 
     private boolean ownsScope(long versionId, long scopeId) {
@@ -537,13 +584,16 @@ public class KnowledgeService {
         return s == null || s.isBlank();
     }
 
-    private static void validateDraft(Draft d) {
+    private static void validateDraft(Draft d, DocVersion original) {
         if (d == null) throw new ResponseStatusException(BAD_REQUEST, "请填写资料内容");
         if (blank(d.title())) throw new ResponseStatusException(BAD_REQUEST, "请填写资料标题");
         if (blank(d.publisher())) throw new ResponseStatusException(BAD_REQUEST, "请填写原发布部门");
         if (blank(d.categoryId()) || blank(d.departmentId()))
             throw new ResponseStatusException(BAD_REQUEST, "请选择所属部门和资料分类");
-        if (!blank(d.sourceUrl()) && !isValidUrl(d.sourceUrl()))
+        boolean attachment = original != null && Set.of("DOC-12", "DOC-13").contains(original.docCode())
+                && original.docCode().equals(d.attachmentKey())
+                && ("/api/v1/evidence/" + original.docCode()).equals(d.sourceUrl());
+        if (!blank(d.sourceUrl()) && !attachment && !isValidUrl(d.sourceUrl()))
             throw new ResponseStatusException(BAD_REQUEST, "原文链接格式不正确，请填写以 http:// 或 https:// 开头的完整地址");
         if (d.facts() != null) {
             for (var f : d.facts()) {
